@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<!-- nine exits, 0.0187 m2 each: 0.168 m2 = 1.808 ft2 (sea-level thrust = vacuum - p_amb * area) -->
+<nozzle name="Rutherford x9 nozzles"> <area unit="FT2"> 1.808 </area> </nozzle>

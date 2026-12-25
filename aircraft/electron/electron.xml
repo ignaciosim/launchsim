@@ -1,0 +1,198 @@
+<?xml version="1.0"?>
+<!--
+  Electron-class two-stage small launcher. Built from approximate public figures (overall mass and size, engine
+  count and class, stage burn times); NOT Rocket Lab data. For flight-control and guidance studies.
+
+  Structural frame: x aft from the nose tip [m], z up, y right. Lift-off mass 12.9 t:
+    payload 250 kg, fairing 50 kg, stage 2 dry 250 kg + 2150 kg propellant, stage 1 dry 950 kg + 9250 kg propellant.
+  No fins: the centre of pressure (AERORP, 6 m) is ahead of the centre of gravity (about 10 m at lift-off), so the
+  vehicle is aerodynamically unstable and flies on thrust-vector control (engine pitch / yaw angles) with roll by
+  reaction jets (external moment "rcs_roll"). Staging: the harness zeroes the dropped point masses.
+
+  Engine 0: stage-1 cluster (tanks 0 fuel, 1 oxidizer). Engine 1: stage-2 vacuum engine (tanks 2, 3).
+-->
+<fdm_config name="Electron-class launcher" version="2.0" release="ALPHA">
+  <fileheader>
+    <author> launchsim </author>
+    <filecreationdate> 2026-12-25 </filecreationdate>
+    <description> Electron-class two-stage launcher (approximate public figures) </description>
+  </fileheader>
+
+  <metrics>
+    <wingarea unit="FT2"> 12.174 </wingarea>   <!-- reference area: the 1.2 m diameter, 1.131 m2 -->
+    <wingspan unit="FT"> 3.937 </wingspan>
+    <chord unit="FT"> 3.937 </chord>
+    <htailarea unit="FT2"> 0 </htailarea>
+    <htailarm unit="FT"> 0 </htailarm>
+    <vtailarea unit="FT2"> 0 </vtailarea>
+    <vtailarm unit="FT"> 0 </vtailarm>
+    <location name="AERORP" unit="M"> <x> 6.0 </x> <y> 0 </y> <z> 0 </z> </location>
+    <location name="EYEPOINT" unit="M"> <x> 1.0 </x> <y> 0 </y> <z> 0 </z> </location>
+    <location name="VRP" unit="M"> <x> 0 </x> <y> 0 </y> <z> 0 </z> </location>
+  </metrics>
+
+  <mass_balance>
+    <ixx unit="SLUG*FT2"> 1 </ixx>
+    <iyy unit="SLUG*FT2"> 1 </iyy>
+    <izz unit="SLUG*FT2"> 1 </izz>
+    <emptywt unit="LBS"> 1 </emptywt>
+    <location name="CG" unit="M"> <x> 10.0 </x> <y> 0 </y> <z> 0 </z> </location>
+    <!-- point masses (index: what the harness drops) -->
+    <pointmass name="payload">                     <!-- 0 -->
+      <form shape="ball"> <radius unit="M"> 0.4 </radius> </form>
+      <weight unit="LBS"> 551.2 </weight>
+      <location unit="M"> <x> 1.6 </x> <y> 0 </y> <z> 0 </z> </location>
+    </pointmass>
+    <pointmass name="fairing">                     <!-- 1: jettisoned above the atmosphere -->
+      <form shape="tube"> <radius unit="M"> 0.6 </radius> <length unit="M"> 2.5 </length> </form>
+      <weight unit="LBS"> 110.2 </weight>
+      <location unit="M"> <x> 1.5 </x> <y> 0 </y> <z> 0 </z> </location>
+    </pointmass>
+    <pointmass name="stage 2 dry">                 <!-- 2 -->
+      <form shape="tube"> <radius unit="M"> 0.6 </radius> <length unit="M"> 2.6 </length> </form>
+      <weight unit="LBS"> 551.2 </weight>
+      <location unit="M"> <x> 4.3 </x> <y> 0 </y> <z> 0 </z> </location>
+    </pointmass>
+    <pointmass name="stage 1 dry + interstage">    <!-- 3: dropped at stage separation -->
+      <form shape="tube"> <radius unit="M"> 0.6 </radius> <length unit="M"> 12.0 </length> </form>
+      <weight unit="LBS"> 2094.4 </weight>
+      <location unit="M"> <x> 12.5 </x> <y> 0 </y> <z> 0 </z> </location>
+    </pointmass>
+  </mass_balance>
+
+  <ground_reactions>
+    <!-- three pad contacts at the base of stage 1 (the hold-down keeps it on the pad until release) -->
+    <contact type="STRUCTURE" name="PAD0">
+      <location unit="M"> <x> 18.0 </x> <y> 0.60 </y> <z> 0.00 </z> </location>
+      <static_friction> 0.8 </static_friction> <dynamic_friction> 0.5 </dynamic_friction>
+      <spring_coeff unit="LBS/FT"> 2000000 </spring_coeff> <damping_coeff unit="LBS/FT/SEC"> 100000 </damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="PAD1">
+      <location unit="M"> <x> 18.0 </x> <y> -0.30 </y> <z> 0.52 </z> </location>
+      <static_friction> 0.8 </static_friction> <dynamic_friction> 0.5 </dynamic_friction>
+      <spring_coeff unit="LBS/FT"> 2000000 </spring_coeff> <damping_coeff unit="LBS/FT/SEC"> 100000 </damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="PAD2">
+      <location unit="M"> <x> 18.0 </x> <y> -0.30 </y> <z> -0.52 </z> </location>
+      <static_friction> 0.8 </static_friction> <dynamic_friction> 0.5 </dynamic_friction>
+      <spring_coeff unit="LBS/FT"> 2000000 </spring_coeff> <damping_coeff unit="LBS/FT/SEC"> 100000 </damping_coeff>
+    </contact>
+  </ground_reactions>
+
+  <propulsion>
+    <engine file="rutherford_s1">
+      <feed> 0 </feed>
+      <feed> 1 </feed>
+      <thruster file="rutherford_s1_nozzle">
+        <location unit="M"> <x> 18.0 </x> <y> 0 </y> <z> 0 </z> </location>
+        <orientation unit="DEG"> <roll> 0 </roll> <pitch> 0 </pitch> <yaw> 0 </yaw> </orientation>
+      </thruster>
+    </engine>
+    <engine file="rutherford_vac">
+      <feed> 2 </feed>
+      <feed> 3 </feed>
+      <thruster file="rutherford_vac_nozzle">
+        <location unit="M"> <x> 5.8 </x> <y> 0 </y> <z> 0 </z> </location>
+        <orientation unit="DEG"> <roll> 0 </roll> <pitch> 0 </pitch> <yaw> 0 </yaw> </orientation>
+      </thruster>
+    </engine>
+    <tank type="FUEL">      <!-- 0: stage 1 kerosene 2721 kg -->
+      <location unit="M"> <x> 14.5 </x> <y> 0 </y> <z> 0 </z> </location>
+      <capacity unit="LBS"> 5998.8 </capacity>
+      <contents unit="LBS"> 5998.8 </contents>
+    </tank>
+    <tank type="OXIDIZER">  <!-- 1: stage 1 liquid oxygen 6529 kg -->
+      <location unit="M"> <x> 9.5 </x> <y> 0 </y> <z> 0 </z> </location>
+      <capacity unit="LBS"> 14394.0 </capacity>
+      <contents unit="LBS"> 14394.0 </contents>
+    </tank>
+    <tank type="FUEL">      <!-- 2: stage 2 kerosene 632 kg -->
+      <location unit="M"> <x> 4.9 </x> <y> 0 </y> <z> 0 </z> </location>
+      <capacity unit="LBS"> 1393.3 </capacity>
+      <contents unit="LBS"> 1393.3 </contents>
+    </tank>
+    <tank type="OXIDIZER">  <!-- 3: stage 2 liquid oxygen 1518 kg -->
+      <location unit="M"> <x> 3.7 </x> <y> 0 </y> <z> 0 </z> </location>
+      <capacity unit="LBS"> 3346.6 </capacity>
+      <contents unit="LBS"> 3346.6 </contents>
+    </tank>
+  </propulsion>
+
+  <external_reactions>
+    <!-- roll reaction jets: a pure moment about body x, magnitude set by the flight software [lbf ft] -->
+    <moment name="rcs_roll" frame="BODY">
+      <direction> <x> 1 </x> <y> 0 </y> <z> 0 </z> </direction>
+    </moment>
+  </external_reactions>
+
+  <aerodynamics>
+    <axis name="AXIAL">
+      <function name="aero/force/axial">
+        <description> axial force: CA(Mach) of a slender nose + cylinder, base drag included </description>
+        <product>
+          <property> aero/qbar-psf </property>
+          <property> metrics/Sw-sqft </property>
+          <table>
+            <independentVar> velocities/mach </independentVar>
+            <tableData>
+              0.0   0.30
+              0.8   0.32
+              1.0   0.50
+              1.2   0.55
+              1.5   0.50
+              2.0   0.42
+              3.0   0.33
+              5.0   0.25
+              10.0  0.22
+            </tableData>
+          </table>
+        </product>
+      </function>
+    </axis>
+    <axis name="NORMAL">
+      <function name="aero/force/normal">
+        <description> normal force: CN_alpha 2.0 /rad on sin(alpha), at AERORP </description>
+        <product>
+          <property> aero/qbar-psf </property>
+          <property> metrics/Sw-sqft </property>
+          <value> 2.0 </value>
+          <sin> <property> aero/alpha-rad </property> </sin>
+        </product>
+      </function>
+    </axis>
+    <axis name="SIDE">
+      <function name="aero/force/side">
+        <product>
+          <property> aero/qbar-psf </property>
+          <property> metrics/Sw-sqft </property>
+          <value> -2.0 </value>
+          <sin> <property> aero/beta-rad </property> </sin>
+        </product>
+      </function>
+    </axis>
+    <axis name="PITCH">
+      <function name="aero/moment/pitch-damping">
+        <product>
+          <property> aero/qbar-psf </property>
+          <property> metrics/Sw-sqft </property>
+          <property> metrics/cbarw-ft </property>
+          <property> aero/ci2vel </property>
+          <property> velocities/q-aero-rad_sec </property>
+          <value> -20.0 </value>
+        </product>
+      </function>
+    </axis>
+    <axis name="YAW">
+      <function name="aero/moment/yaw-damping">
+        <product>
+          <property> aero/qbar-psf </property>
+          <property> metrics/Sw-sqft </property>
+          <property> metrics/cbarw-ft </property>
+          <property> aero/ci2vel </property>
+          <property> velocities/r-aero-rad_sec </property>
+          <value> -20.0 </value>
+        </product>
+      </function>
+    </axis>
+  </aerodynamics>
+</fdm_config>

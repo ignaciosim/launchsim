@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<!-- Stage-1 cluster of 9 Rutherford-class engines as ONE engine (all gimballed together).
+     Approximate public figures, not manufacturer data. Vacuum Isp 330 s; total flow 61.8 kg/s (O/F 2.4):
+     200 kN in vacuum, about 183 kN at sea level with the nozzle's exit area. -->
+<rocket_engine name="Rutherford x9 (stage 1, approx.)">
+  <isp> 330 </isp>
+  <maxthrottle> 1.0 </maxthrottle>
+  <minthrottle> 0.0 </minthrottle>
+  <slfuelflowmax unit="LBS/SEC"> 40.08 </slfuelflowmax>
+  <sloxiflowmax unit="LBS/SEC"> 96.12 </sloxiflowmax>
+</rocket_engine>

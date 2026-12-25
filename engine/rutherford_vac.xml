@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<!-- Stage-2 vacuum Rutherford-class engine (approx.): Isp 343 s, 7.67 kg/s (O/F 2.4): 25.8 kN in vacuum -->
+<rocket_engine name="Rutherford vacuum (stage 2, approx.)">
+  <isp> 343 </isp>
+  <maxthrottle> 1.0 </maxthrottle>
+  <minthrottle> 0.0 </minthrottle>
+  <slfuelflowmax unit="LBS/SEC"> 4.974 </slfuelflowmax>
+  <sloxiflowmax unit="LBS/SEC"> 11.938 </sloxiflowmax>
+</rocket_engine>

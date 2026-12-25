@@ -1,0 +1,55 @@
+"""ctypes binding of the launcher flight software (fsw/lv_gnc.c -> build/mil/liblv_gnc.so): one FlightSoftware per
+vehicle. The structures mirror lv_gnc.h; their sizes are checked against the library's at load time."""
+import ctypes
+import os
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+LIB = os.path.join(ROOT, "build", "mil", "liblv_gnc.so")
+D, I = ctypes.c_double, ctypes.c_int
+
+
+class Sensors(ctypes.Structure):
+	_fields_ = [("t", D), ("r", D * 3), ("v", D * 3), ("Cbi", D * 9), ("w", D * 3), ("vab", D * 3), ("fb", D * 3),
+	            ("qbar", D), ("alt", D), ("mass", D), ("cg_x", D), ("inertia", D * 3), ("thrust", D * 2), ("lat0", D)]
+
+
+class Commands(ctypes.Structure):
+	_fields_ = [("throttle", D * 2), ("gimbal", (D * 2) * 2), ("rcs_roll", D), ("release", I), ("sep1", I), ("fairing", I),
+	            ("mode", I), ("dcmd", D * 3), ("att_err_deg", D), ("tgo", D), ("peg_A", D), ("peg_B", D), ("vn", D)]
+
+
+class Params(ctypes.Structure):
+	_fields_ = [("target_alt", D), ("target_incl", D), ("southward", I), ("kick_t", D), ("kick_deg", D), ("kick_rate", D),
+	            ("ve", D * 2), ("x_eng", D * 2), ("gimbal_max", D), ("wn", D), ("zeta", D), ("rate_max", D), ("rcs_max", D),
+	            ("wn_roll", D), ("fairing_alt", D), ("fairing_qbar", D), ("sep_delay", D), ("ign_delay", D),
+	            ("peg_cycle", D), ("peg_freeze", D), ("fn_max", D), ("mu", D), ("re", D), ("omega_e", D)]
+
+
+MODES = ["PAD", "VERTICAL", "KICK", "GRAVITY_TURN", "STAGING", "PEG", "ORBIT"]
+
+
+class FlightSoftware:
+	def __init__(self, **overrides):
+		if not os.path.exists(LIB):
+			raise SystemExit("no %s: run ./build.sh" % LIB)
+		self.lib = lib = ctypes.CDLL(LIB)
+		for fn, st in (("LV_ParamsSize", Params), ("LV_SensorsSize", Sensors), ("LV_CommandsSize", Commands)):
+			getattr(lib, fn).restype = I
+			assert getattr(lib, fn)() == ctypes.sizeof(st), fn + ": layout mismatch with lv_gnc.h"
+		lib.LV_StateSize.restype = I
+		self.state = ctypes.create_string_buffer(lib.LV_StateSize())
+		self.p = Params()
+		lib.LV_DefaultParams(ctypes.byref(self.p))
+		for k, v in overrides.items():
+			if not hasattr(self.p, k):
+				raise KeyError("no flight software parameter %r" % k)
+			setattr(self.p, k, v)
+		self.s = Sensors()
+		self.c = Commands()
+
+	def init(self):
+		self.lib.LV_Init(self.state, ctypes.byref(self.p), ctypes.byref(self.s))
+
+	def step(self):
+		self.lib.LV_Step(self.state, ctypes.byref(self.p), ctypes.byref(self.s), ctypes.byref(self.c))
+		return self.c

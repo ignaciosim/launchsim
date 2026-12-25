@@ -1,0 +1,8 @@
+#!/bin/sh
+# Build the launcher flight software as a shared library for the Python MIL harness (lv/fsw.py).
+set -e
+cd "$(dirname "$0")"
+mkdir -p build/mil
+CFLAGS="-std=c99 -pedantic -Wall -Wextra -Werror -Wstrict-prototypes -Wcast-align -Wshadow -O2 -fPIC -shared"
+gcc $CFLAGS -Ifsw fsw/lv_gnc.c -lm -o build/mil/liblv_gnc.so
+echo "built build/mil/liblv_gnc.so"
