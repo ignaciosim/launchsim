@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<!-- Kick-stage engine (Curie class, approx.): 150 N, Isp 320 s: 0.0478 kg/s, modelled as O/F 1 -->
+<rocket_engine name="Kick-stage engine (approx.)">
+  <isp> 320 </isp>
+  <maxthrottle> 1.0 </maxthrottle>
+  <minthrottle> 0.0 </minthrottle>
+  <slfuelflowmax unit="LBS/SEC"> 0.05269 </slfuelflowmax>
+  <sloxiflowmax unit="LBS/SEC"> 0.05269 </sloxiflowmax>
+</rocket_engine>

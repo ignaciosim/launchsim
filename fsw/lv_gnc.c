@@ -8,6 +8,7 @@
 #endif
 
 #define G0 9.80665
+#define J2 1.08263e-3
 #define DEG (M_PI / 180.0)
 
 typedef struct {
@@ -24,6 +25,11 @@ typedef struct {
 	double thrust1_max;      /* stage-1 thrust seen, for the cutoff detection */
 	double roll_sign;
 	int sep_done, fairing_done, released;
+	/* kick stage */
+	int use_kick, sep2_done;
+	double t_cut2, t_circ;
+	double ra_aim;           /* transfer-orbit apogee radius the PEG target is built from (J2-corrected) */
+	double ra_pred;          /* apogee radius predicted with J2 for the current target */
 } LvState;
 
 int LV_ParamsSize(void) { return (int)sizeof(LvParams); }
@@ -73,6 +79,7 @@ void LV_DefaultParams(LvParams *p)
 {
 	memset(p, 0, sizeof(*p));
 	p->target_alt = 500e3;
+	p->insert_peri = 200e3;
 	p->target_incl = 97.4;          /* sun-synchronous at 500 km */
 	p->southward = 1;
 	p->kick_t = 8.0;
@@ -80,6 +87,9 @@ void LV_DefaultParams(LvParams *p)
 	p->kick_rate = 1.0;
 	p->ve[0] = 330.0 * G0;
 	p->ve[1] = 343.0 * G0;
+	p->ve[2] = 320.0 * G0;
+	p->kick_thrust = 150.0;
+	p->circ_tol = 0.1;
 	p->x_eng[0] = 18.0;
 	p->x_eng[1] = 5.8;
 	p->gimbal_max = 6.0 * DEG;
@@ -87,6 +97,9 @@ void LV_DefaultParams(LvParams *p)
 	p->zeta = 0.8;
 	p->rate_max = 5.0 * DEG;
 	p->rcs_max = 50.0;
+	p->rcs_max_py = 50.0;
+	p->wn_rcs = 0.5;
+	p->rate_max_rcs = 2.0 * DEG;
 	p->wn_roll = 1.0;
 	p->fairing_alt = 110e3;
 	p->fairing_qbar = 50.0;
@@ -124,8 +137,15 @@ void LV_Init(void *state, const LvParams *p, const LvSensors *s)
 	double r_hat[3], zax[3] = {0.0, 0.0, 1.0}, east[3], north[3], u[3], az_i, az_r, vorb, veq, yb[3], yi[3];
 	memset(st, 0, sizeof(*st));
 	st->mode = LV_PAD;
-	st->rT = p->re + p->target_alt;
-	st->vT = sqrt(p->mu / st->rT);
+	st->use_kick = p->insert_peri > 0.0 && p->insert_peri < p->target_alt;
+	if (st->use_kick) {                      /* PEG target: perigee of the transfer orbit */
+		st->rT = p->re + p->insert_peri;
+		st->ra_aim = p->re + p->target_alt;
+		st->vT = sqrt(p->mu * (2.0 / st->rT - 2.0 / (st->rT + st->ra_aim)));
+	} else {
+		st->rT = p->re + p->target_alt;
+		st->vT = sqrt(p->mu / st->rT);
+	}
 	unit(s->r, r_hat);
 	cross(zax, r_hat, east);
 	unit(east, east);
@@ -143,6 +163,46 @@ void LV_Init(void *state, const LvParams *p, const LvSensors *s)
 	st->roll_sign = dot(yi, st->n) >= 0.0 ? 1.0 : -1.0;
 	comb(st->roll_sign, st->n, 0.0, st->n, st->nroll);
 	memcpy(st->hold, r_hat, sizeof(r_hat));
+}
+
+/* gravity with J2 (the Earth's axis is the inertial z axis) */
+static void grav_j2(const LvParams *p, const double *r, double *g)
+{
+	double rn = norm(r), z2 = r[2] * r[2] / (rn * rn), k = 1.5 * J2 * (p->re / rn) * (p->re / rn), m = -p->mu / (rn * rn * rn);
+	g[0] = m * r[0] * (1.0 + k * (1.0 - 5.0 * z2));
+	g[1] = m * r[1] * (1.0 + k * (1.0 - 5.0 * z2));
+	g[2] = m * r[2] * (1.0 + k * (3.0 - 5.0 * z2));
+}
+
+/* coast from (r, v) with J2 until the radial speed turns negative: the apogee radius actually reached (RK4, 10 s) */
+static double apogee_j2(const LvParams *p, const double *r0, const double *v0)
+{
+	double x[6], k[4][6], y[6], h = 10.0, t, vr, vr_prev = 0.0, rn = 0.0, rn_prev;
+	int i, n;
+	memcpy(x, r0, 3 * sizeof(double));
+	memcpy(x + 3, v0, 3 * sizeof(double));
+	rn_prev = norm(x);
+	for (t = 0.0; t < 6000.0; t += h) {
+		for (n = 0; n < 4; n++) {
+			for (i = 0; i < 6; i++)
+				y[i] = x[i] + (n == 0 ? 0.0 : (n == 3 ? h : 0.5 * h) * k[n - 1][i]);
+			for (i = 0; i < 3; i++)
+				k[n][i] = y[3 + i];
+			grav_j2(p, y, k[n] + 3);
+		}
+		for (i = 0; i < 6; i++)
+			x[i] += h / 6.0 * (k[0][i] + 2.0 * k[1][i] + 2.0 * k[2][i] + k[3][i]);
+		rn = norm(x);
+		vr = dot(x, x + 3) / rn;
+		if (t > 60.0 && vr_prev > 0.0 && vr <= 0.0) {
+			/* the maximum of r between the last two samples: parabola through r with slopes vr_prev, vr */
+			double s = vr_prev / (vr_prev - vr);
+			return rn_prev + vr_prev * s * h * 0.5;
+		}
+		vr_prev = vr;
+		rn_prev = rn;
+	}
+	return rn;
 }
 
 /* Powered Explicit Guidance (in-plane, linear-tangent radial steering) to (rT, vr = 0, vT): updates A, B, T. */
@@ -197,7 +257,7 @@ static void peg_update(LvState *st, const LvParams *p, double r, double vr, doub
 static void attitude(LvState *st, const LvParams *p, const LvSensors *s, LvCommands *c, int eng)
 {
 	double xb[3] = {1.0, 0.0, 0.0}, xi[3], e_i[3], e_b[3], yb[3] = {0.0, 1.0, 0.0}, yi[3], er_i[3], cang, ang, sang;
-	double my, mz, T, l, wcmd, ax, roll_e;
+	double my, mz, T, l, wcmd, ax, roll_e, wn, rmax;
 	int k;
 	to_inertial(s->Cbi, xb, xi);
 	cross(xi, c->dcmd, e_i);
@@ -209,32 +269,44 @@ static void attitude(LvState *st, const LvParams *p, const LvSensors *s, LvComma
 		for (k = 0; k < 3; k++)
 			e_i[k] *= ang / sang;          /* rotation vector body x -> d */
 	to_body(s->Cbi, e_i, e_b);
-	/* pitch (body y) and yaw (body z): rate-limited PD -> angular acceleration -> moment -> gimbal angle */
-	T = s->thrust[eng];
-	l = p->x_eng[eng] - s->cg_x;
+	/* pitch (body y) and yaw (body z): rate-limited PD -> angular acceleration -> moment -> gimbal angle of the
+	 * burning stage-1 / stage-2 engine, or reaction jets when none is (coasts, the fixed kick-stage engine) */
+	T = eng < 2 ? s->thrust[eng] : 0.0;
+	l = eng < 2 ? p->x_eng[eng] - s->cg_x : 0.0;
 	c->gimbal[0][0] = c->gimbal[0][1] = c->gimbal[1][0] = c->gimbal[1][1] = 0.0;
+	c->rcs[1] = c->rcs[2] = 0.0;
 	if (T > 100.0 && l > 0.1) {
-		wcmd = clamp(p->wn / (2.0 * p->zeta) * e_b[1], -p->rate_max, p->rate_max);
-		ax = 2.0 * p->zeta * p->wn * (wcmd - s->w[1]);
-		my = s->inertia[1] * ax;
-		wcmd = clamp(p->wn / (2.0 * p->zeta) * e_b[2], -p->rate_max, p->rate_max);
-		ax = 2.0 * p->zeta * p->wn * (wcmd - s->w[2]);
-		mz = s->inertia[2] * ax;
+		wn = p->wn;
+		rmax = p->rate_max;
+	} else {
+		wn = p->wn_rcs;
+		rmax = p->rate_max_rcs;
+	}
+	wcmd = clamp(wn / (2.0 * p->zeta) * e_b[1], -rmax, rmax);
+	ax = 2.0 * p->zeta * wn * (wcmd - s->w[1]);
+	my = s->inertia[1] * ax;
+	wcmd = clamp(wn / (2.0 * p->zeta) * e_b[2], -rmax, rmax);
+	ax = 2.0 * p->zeta * wn * (wcmd - s->w[2]);
+	mz = s->inertia[2] * ax;
+	if (T > 100.0 && l > 0.1) {
 		/* JSBSim engine angles: M_y = -T l sin(pitch), M_z = -T l sin(yaw) */
 		c->gimbal[eng][0] = asin(clamp(-my / (T * l), -sin(p->gimbal_max), sin(p->gimbal_max)));
 		c->gimbal[eng][1] = asin(clamp(-mz / (T * l), -sin(p->gimbal_max), sin(p->gimbal_max)));
+	} else {
+		c->rcs[1] = clamp(my, -p->rcs_max_py, p->rcs_max_py);
+		c->rcs[2] = clamp(mz, -p->rcs_max_py, p->rcs_max_py);
 	}
 	/* roll: rotate body y towards the plane normal about body x */
 	to_inertial(s->Cbi, yb, yi);
 	cross(yi, st->nroll, er_i);
 	roll_e = dot(er_i, xi);
-	c->rcs_roll = clamp(s->inertia[0] * (p->wn_roll * p->wn_roll * roll_e - 2.0 * 0.8 * p->wn_roll * s->w[0]), -p->rcs_max, p->rcs_max);
+	c->rcs[0] = clamp(s->inertia[0] * (p->wn_roll * p->wn_roll * roll_e - 2.0 * 0.8 * p->wn_roll * s->w[0]), -p->rcs_max, p->rcs_max);
 }
 
 void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 {
 	LvState *st = (LvState *)state;
-	double r_hat[3], h_hat[3], r, vr, vt, a, k, vair[3], d[3], fn, fr, ft, C;
+	double r_hat[3], h_hat[3], r, vr, vt, a, k, vair[3], d[3], fn, fr, ft, C, hv[3], vg[3], v2, sma, ev[3], e, cE, sE, M, ra, dv, tb;
 	int eng, i;
 	unit(s->r, r_hat);
 	cross(st->n, r_hat, h_hat);              /* downrange horizontal in the target plane */
@@ -244,7 +316,7 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 	vt = dot(s->v, h_hat);
 	c->vn = dot(s->v, st->n);
 	c->tgo = 0.0;
-	c->throttle[0] = c->throttle[1] = 0.0;
+	c->throttle[0] = c->throttle[1] = c->throttle[2] = 0.0;
 	if (s->thrust[0] > st->thrust1_max)
 		st->thrust1_max = s->thrust[0];
 
@@ -312,6 +384,18 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 				vt = dot(s->v, h_hat);
 				c->vn = dot(s->v, st->n);
 				peg_update(st, p, r, vr, vt, a, p->ve[1]);
+				if (st->use_kick && st->peg_ok) {
+					/* predicted insertion state (target perigee, ahead along the plane by the downrange still to
+					 * fly), coasted with J2 to apogee: move the aim point by the miss, rebuild the target speed */
+					double phi = 0.5 * (vt + st->vT) * st->T / r, rc[3], vc[3];
+					for (i = 0; i < 3; i++) {
+						rc[i] = st->rT * (cos(phi) * r_hat[i] + sin(phi) * h_hat[i]);
+						vc[i] = st->vT * (-sin(phi) * r_hat[i] + cos(phi) * h_hat[i]);
+					}
+					st->ra_pred = apogee_j2(p, rc, vc);
+					st->ra_aim += clamp(p->re + p->target_alt - st->ra_pred, -20e3, 20e3);
+					st->vT = sqrt(p->mu * (2.0 / st->rT - 2.0 / (st->rT + st->ra_aim)));
+				}
 				st->t_upd = s->t;
 				st->t_cut = s->t + st->T;
 			}
@@ -328,24 +412,84 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 			memcpy(c->dcmd, st->hold, sizeof(st->hold));
 		if (!st->fairing_done && s->alt > p->fairing_alt && s->qbar < p->fairing_qbar)
 			st->fairing_done = 1;
-		if (st->peg_ok && s->t >= st->t_cut) {   /* cutoff at the predicted time */
+		if ((st->peg_ok && s->t >= st->t_cut)                                            /* predicted cutoff */
+		    || (st->peg_ok && s->t - st->t_upd > 2.0 && s->thrust[1] < 1.0 && a < 0.5)) {   /* propellant out */
 			c->throttle[1] = 0.0;
-			st->mode = LV_ORBIT;
+			st->t_cut2 = s->t;
+			st->mode = st->use_kick ? LV_SEP2 : LV_ORBIT;
 		}
-		if (st->peg_ok && s->t - st->t_upd > 2.0 && s->thrust[1] < 1.0 && a < 0.5) {   /* propellant out */
-			c->throttle[1] = 0.0;
-			st->mode = LV_ORBIT;
+		break;
+	case LV_SEP2:
+	case LV_COAST:
+	case LV_CIRC:
+		/* orbit plane and local horizontal from the current state; transfer-orbit elements */
+		cross(s->r, s->v, hv);
+		unit(hv, hv);
+		cross(hv, r_hat, h_hat);
+		unit(h_hat, h_hat);
+		v2 = dot(s->v, s->v);
+		sma = 1.0 / (2.0 / r - v2 / p->mu);
+		for (i = 0; i < 3; i++)
+			ev[i] = ((v2 - p->mu / r) * s->r[i] - dot(s->r, s->v) * s->v[i]) / p->mu;
+		e = norm(ev);
+		if (st->mode == LV_SEP2) {
+			memcpy(c->dcmd, st->hold, sizeof(st->hold));
+			if (s->t - st->t_cut2 >= p->sep_delay) {
+				st->sep2_done = 1;
+				st->mode = LV_COAST;
+			}
+		} else if (st->mode == LV_COAST) {
+			memcpy(c->dcmd, h_hat, sizeof(h_hat));           /* ready for the burn: along the local horizontal */
+			memcpy(st->hold, h_hat, sizeof(h_hat));
+			if (sma > 0.0 && e > 1e-4) {
+				/* time to apogee, the circularization speed change there, its burn time */
+				cE = (1.0 - r / sma) / e;
+				sE = dot(s->r, s->v) / (e * sqrt(p->mu * sma));
+				M = atan2(sE, cE) - e * sE;
+				ra = sma * (1.0 + e);
+				dv = sqrt(p->mu / ra) - sqrt(p->mu * (2.0 / ra - 1.0 / sma));
+				tb = s->mass * p->ve[2] / p->kick_thrust * (1.0 - exp(-dv / p->ve[2]));
+				c->tgo = (M_PI - M) / sqrt(p->mu / (sma * sma * sma)) - 0.5 * tb;    /* to ignition */
+				if (c->tgo < 60.0) {                          /* pre-align on the burn direction */
+					for (i = 0; i < 3; i++)
+						vg[i] = sqrt(p->mu / r) * h_hat[i] - s->v[i];
+					unit(vg, c->dcmd);
+					memcpy(st->hold, c->dcmd, sizeof(st->hold));
+				}
+				if (c->tgo <= 0.0) {
+					st->t_circ = s->t;
+					st->mode = LV_CIRC;
+				}
+			}
+		} else {
+			/* velocity-to-be-gained steering: circular speed along the local horizontal at the current radius */
+			c->throttle[2] = 1.0;
+			for (i = 0; i < 3; i++)
+				vg[i] = sqrt(p->mu / r) * h_hat[i] - s->v[i];
+			a = s->thrust[2] / s->mass;
+			c->tgo = a > 1e-3 ? norm(vg) / a : 0.0;
+			if (norm(vg) > 2.0 * p->circ_tol)
+				unit(vg, c->dcmd);                            /* near the end, hold: vg's direction gets noisy */
+			else
+				memcpy(c->dcmd, st->hold, sizeof(st->hold));
+			memcpy(st->hold, c->dcmd, sizeof(st->hold));
+			if ((norm(vg) < p->circ_tol || dot(vg, c->dcmd) < 0.0)
+			    || (s->t - st->t_circ > 5.0 && s->thrust[2] < 0.01)) {    /* done, overshoot or propellant out */
+				c->throttle[2] = 0.0;
+				st->mode = LV_ORBIT;
+			}
 		}
 		break;
 	default:                                   /* LV_ORBIT */
 		memcpy(c->dcmd, st->hold, sizeof(st->hold));
 		break;
 	}
-	eng = st->mode >= LV_PEG ? 1 : 0;
+	eng = st->mode <= LV_STAGING ? 0 : (st->mode <= LV_SEP2 ? 1 : 2);
 	attitude(st, p, s, c, eng);
 	c->release = st->released;
 	c->sep1 = st->sep_done;
 	c->fairing = st->fairing_done;
+	c->sep2 = st->sep2_done;
 	c->mode = st->mode;
 	c->peg_A = st->A;
 	c->peg_B = st->B;

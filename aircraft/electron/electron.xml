@@ -4,12 +4,14 @@
   count and class, stage burn times); NOT Rocket Lab data. For flight-control and guidance studies.
 
   Structural frame: x aft from the nose tip [m], z up, y right. Lift-off mass 12.9 t:
-    payload 250 kg, fairing 50 kg, stage 2 dry 250 kg + 2150 kg propellant, stage 1 dry 950 kg + 9250 kg propellant.
+    payload 150 kg on a kick stage (40 kg dry + 20 kg propellant), fairing 50 kg, stage 2 dry 250 kg + 2150 kg propellant, stage 1 dry 950 kg + 9250 kg propellant.
   No fins: the centre of pressure (AERORP, 6 m) is ahead of the centre of gravity (about 10 m at lift-off), so the
   vehicle is aerodynamically unstable and flies on thrust-vector control (engine pitch / yaw angles) with roll by
-  reaction jets (external moment "rcs_roll"). Staging: the harness zeroes the dropped point masses.
+  reaction jets (external moments rcs_roll / rcs_pitch / rcs_yaw; pitch and yaw jets fly the coasts and the kick
+  stage). Staging: the harness zeroes the dropped point masses (and stage 2's leftover propellant).
 
   Engine 0: stage-1 cluster (tanks 0 fuel, 1 oxidizer). Engine 1: stage-2 vacuum engine (tanks 2, 3).
+  Engine 2: kick-stage engine, fixed (tanks 4, 5).
 -->
 <fdm_config name="Electron-class launcher" version="2.0" release="ALPHA">
   <fileheader>
@@ -40,7 +42,7 @@
     <!-- point masses (index: what the harness drops) -->
     <pointmass name="payload">                     <!-- 0 -->
       <form shape="ball"> <radius unit="M"> 0.4 </radius> </form>
-      <weight unit="LBS"> 551.2 </weight>
+      <weight unit="LBS"> 330.7 </weight>
       <location unit="M"> <x> 1.6 </x> <y> 0 </y> <z> 0 </z> </location>
     </pointmass>
     <pointmass name="fairing">                     <!-- 1: jettisoned above the atmosphere -->
@@ -57,6 +59,11 @@
       <form shape="tube"> <radius unit="M"> 0.6 </radius> <length unit="M"> 12.0 </length> </form>
       <weight unit="LBS"> 2094.4 </weight>
       <location unit="M"> <x> 12.5 </x> <y> 0 </y> <z> 0 </z> </location>
+    </pointmass>
+    <pointmass name="kick stage dry">              <!-- 4 -->
+      <form shape="ball"> <radius unit="M"> 0.5 </radius> </form>
+      <weight unit="LBS"> 88.2 </weight>
+      <location unit="M"> <x> 2.6 </x> <y> 0 </y> <z> 0 </z> </location>
     </pointmass>
   </mass_balance>
 
@@ -96,6 +103,14 @@
         <orientation unit="DEG"> <roll> 0 </roll> <pitch> 0 </pitch> <yaw> 0 </yaw> </orientation>
       </thruster>
     </engine>
+    <engine file="kick_engine">
+      <feed> 4 </feed>
+      <feed> 5 </feed>
+      <thruster file="kick_engine_nozzle">
+        <location unit="M"> <x> 2.9 </x> <y> 0 </y> <z> 0 </z> </location>
+        <orientation unit="DEG"> <roll> 0 </roll> <pitch> 0 </pitch> <yaw> 0 </yaw> </orientation>
+      </thruster>
+    </engine>
     <tank type="FUEL">      <!-- 0: stage 1 kerosene 2721 kg -->
       <location unit="M"> <x> 14.5 </x> <y> 0 </y> <z> 0 </z> </location>
       <capacity unit="LBS"> 5998.8 </capacity>
@@ -116,12 +131,28 @@
       <capacity unit="LBS"> 3346.6 </capacity>
       <contents unit="LBS"> 3346.6 </contents>
     </tank>
+    <tank type="FUEL">      <!-- 4: kick stage fuel 10 kg -->
+      <location unit="M"> <x> 2.6 </x> <y> 0 </y> <z> 0 </z> </location>
+      <capacity unit="LBS"> 22.05 </capacity>
+      <contents unit="LBS"> 22.05 </contents>
+    </tank>
+    <tank type="OXIDIZER">  <!-- 5: kick stage oxidizer 10 kg -->
+      <location unit="M"> <x> 2.6 </x> <y> 0 </y> <z> 0 </z> </location>
+      <capacity unit="LBS"> 22.05 </capacity>
+      <contents unit="LBS"> 22.05 </contents>
+    </tank>
   </propulsion>
 
   <external_reactions>
     <!-- roll reaction jets: a pure moment about body x, magnitude set by the flight software [lbf ft] -->
     <moment name="rcs_roll" frame="BODY">
       <direction> <x> 1 </x> <y> 0 </y> <z> 0 </z> </direction>
+    </moment>
+    <moment name="rcs_pitch" frame="BODY">
+      <direction> <x> 0 </x> <y> 1 </y> <z> 0 </z> </direction>
+    </moment>
+    <moment name="rcs_yaw" frame="BODY">
+      <direction> <x> 0 </x> <y> 0 </y> <z> 1 </z> </direction>
     </moment>
   </external_reactions>
 
