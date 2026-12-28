@@ -15,6 +15,11 @@
  * -> ORBIT. Without one PEG goes straight to the circular orbit -> ORBIT.
  * Attitude: thrust-vector control on stages 1 and 2 (engine pitch and yaw angles); reaction jets for roll always and
  * for pitch and yaw when no gimballed engine is burning (coasts, the fixed kick-stage engine).
+ * Throttle (stages 1 and 2): an acceleration cap (g_max) and, on stage 1, a dynamic-pressure limiter on the predicted
+ * q (q_max); PEG knows the cap (full thrust, then constant acceleration). PEG's burn time is limited to the
+ * propellant above a reserve (prop sensor); cutoff on the target orbital energy. Late in stage 1, below q_blend,
+ * the attitude blends from zero angle of attack towards the predicted stage-2 PEG direction (angle of attack limited
+ * by aq_blend / q), so stage 2 starts near its first command.
  */
 #ifndef LV_GNC_H
 #define LV_GNC_H
@@ -35,6 +40,7 @@ typedef struct {
 	double inertia[3];   /* Ixx, Iyy, Izz [kg m2] */
 	double thrust[3];    /* engine thrust [N]: stage 1, stage 2, kick stage (truth for now) */
 	double lat0;         /* launch site geocentric latitude [rad] (used by LV_Init) */
+	double prop[3];      /* usable propellant left per stage [kg] (tank gauging) */
 } LvSensors;
 
 typedef struct {
@@ -51,6 +57,8 @@ typedef struct {
 	double tgo;              /* time to go [s]: PEG; to kick-stage ignition while coasting; |vg| / accel in CIRC */
 	double peg_A, peg_B;     /* PEG steering coefficients */
 	double vn;               /* out-of-plane inertial velocity [m/s] */
+	int peg_limited;         /* PEG's burn time limited by the propellant: the target is out of reach */
+	int blend;               /* stage-1 attitude blending towards the stage-2 command */
 } LvCommands;
 
 typedef struct {
@@ -81,6 +89,15 @@ typedef struct {
 	double fn_max;           /* plane-steering limit (out-of-plane share of the thrust) */
 	double mu, re;           /* gravitational parameter [m3/s2], equatorial radius [m] */
 	double omega_e;          /* Earth rotation rate [rad/s] */
+	double g_max;            /* acceleration cap, stages 1 and 2 [g] (0: none) */
+	double q_max;            /* stage-1 dynamic-pressure limit [Pa] (0: none) */
+	double q_lead, q_gain;   /* q limiter: prediction time [s], throttle per unit of relative excess */
+	double thr_min;          /* lowest throttle */
+	double prop_reserve;     /* stage-2 propellant PEG leaves unburnt [kg] */
+	double m2_ign, thrust2;  /* stage-2 ignition mass [kg] and vacuum thrust [N] (the blend's PEG prediction) */
+	double q_blend;          /* start blending towards the stage-2 command below this q [Pa] (0: no blend) */
+	double aq_blend;         /* angle-of-attack limit while blending, as alpha * q [deg kPa] */
+	double blend_rate;       /* ... and growing from zero at this rate [deg/s] */
 } LvParams;
 
 int LV_ParamsSize(void);

@@ -30,6 +30,11 @@ typedef struct {
 	double t_cut2, t_circ;
 	double ra_aim;           /* transfer-orbit apogee radius the PEG target is built from (J2-corrected) */
 	double ra_pred;          /* apogee radius predicted with J2 for the current target */
+	/* throttle, q estimate */
+	double thr_last[2];      /* last throttle command, stages 1 and 2 */
+	double t_prev, q_prev, qdot;
+	int peg_limited, blend;
+	double t_blend;          /* blend start */
 } LvState;
 
 int LV_ParamsSize(void) { return (int)sizeof(LvParams); }
@@ -111,6 +116,17 @@ void LV_DefaultParams(LvParams *p)
 	p->mu = 3.986004418e14;
 	p->re = 6378137.0;
 	p->omega_e = 7.292115e-5;
+	p->g_max = 4.5;
+	p->q_max = 30e3;
+	p->q_lead = 3.0;
+	p->q_gain = 8.0;
+	p->thr_min = 0.5;               /* ASSUMED deep-throttle limit */
+	p->prop_reserve = 10.0;
+	p->m2_ign = 2662.0;
+	p->thrust2 = 25.8e3;
+	p->q_blend = 1000.0;
+	p->aq_blend = 5.0;
+	p->blend_rate = 1.0;
 }
 
 /* inertial launch azimuth for the inclination at the latitude of r, the horizontal direction u along it and the
@@ -163,6 +179,8 @@ void LV_Init(void *state, const LvParams *p, const LvSensors *s)
 	st->roll_sign = dot(yi, st->n) >= 0.0 ? 1.0 : -1.0;
 	comb(st->roll_sign, st->n, 0.0, st->n, st->nroll);
 	memcpy(st->hold, r_hat, sizeof(r_hat));
+	st->thr_last[0] = st->thr_last[1] = 1.0;
+	st->t_prev = s->t;
 }
 
 /* gravity with J2 (the Earth's axis is the inertial z axis) */
@@ -205,52 +223,179 @@ static double apogee_j2(const LvParams *p, const double *r0, const double *v0)
 	return rn;
 }
 
-/* Powered Explicit Guidance (in-plane, linear-tangent radial steering) to (rT, vr = 0, vT): updates A, B, T. */
-static void peg_update(LvState *st, const LvParams *p, double r, double vr, double vt, double a, double ve)
+/* Burn integrals b[n] = int_0^T a(t) t^n dt, n = 0..2, of the thrust acceleration: full thrust (a = ve / (tau - t))
+ * until T1, where it reaches the cap, then constant acceleration amax (throttling down as the mass drops). */
+static void burn_ints(double T, double tau, double ve, double T1, double amax, double *b)
 {
-	double tau = ve / a, T = st->T, b0, b1, c0, c1, det, A, B, h, hT, dh, rm, C, CT, aT, fr, frT, frd, ft, ftd, ftdd, dv;
+	double t1 = T < T1 ? T : T1;
+	b[0] = -ve * log(1.0 - t1 / tau);
+	b[1] = b[0] * tau - ve * t1;
+	b[2] = b[1] * tau - ve * t1 * t1 / 2.0;
+	if (T > T1) {
+		b[0] += amax * (T - T1);
+		b[1] += amax * (T * T - T1 * T1) / 2.0;
+		b[2] += amax * (T * T * T - T1 * T1 * T1) / 3.0;
+	}
+}
+
+/* burn time for a velocity gain dv (the same profile) */
+static double t_of_dv(double dv, double tau, double ve, double T1, double amax)
+{
+	double dv1 = T1 < tau ? -ve * log(1.0 - T1 / tau) : 1e30;
+	if (dv <= dv1)
+		return tau * (1.0 - exp(-dv / ve));
+	return T1 + (dv - dv1) / amax;
+}
+
+/* Powered Explicit Guidance (in-plane, linear-tangent radial steering) to (rT, vr = 0, vT): updates A, B, T.
+ * a: full-thrust acceleration now; amax: the acceleration cap (0: none); dv_avail: the velocity the propellant above
+ * the reserve can still give. When the target needs more, peg_limited is set but the steering keeps the burn time
+ * the target needs (a nominal-shaped trajectory; clamping it would force r and vr into the shorter burn and steer
+ * steeply); the reserve then ends the burn, short on speed. */
+static void peg_update(LvState *st, double mu, double r, double vr, double vt, double a, double ve, double amax, double dv_avail)
+{
+	double tau = ve / a, T = st->T, b[3], c0, c1, det, A, B, h, hT, dh, rm, C, CT, aT, fr, frT, frd, ft, ftd, ftdd, dv, T1, Tmax;
 	int it;
+	T1 = amax > 0.0 ? (a < amax ? tau * (1.0 - a / amax) : 0.0) : 1e30;
+	Tmax = T1 > 1e29 ? 0.98 * tau : 2.0 * t_of_dv(dv_avail, tau, ve, T1, amax) + 60.0;
 	if (!st->peg_ok || T <= 0.0) {             /* first guess from the speed still to gain */
 		dv = sqrt((st->vT - vt) * (st->vT - vt) + vr * vr);
-		T = tau * (1.0 - exp(-dv / ve));
+		T = t_of_dv(dv, tau, ve, T1, amax);
 	}
 	A = st->A; B = st->B;
+	st->peg_limited = 0;
 	for (it = 0; it < 5; it++) {
-		T = clamp(T, 1.0, 0.98 * tau);
-		b0 = -ve * log(1.0 - T / tau);
-		b1 = b0 * tau - ve * T;
-		c0 = b0 * T - b1;
-		c1 = c0 * tau - ve * T * T / 2.0;
-		det = b0 * c1 - b1 * c0;
+		T = clamp(T, 1.0, Tmax);
+		burn_ints(T, tau, ve, T1, amax, b);
+		c0 = b[0] * T - b[1];
+		c1 = b[1] * T - b[2];
+		det = b[0] * c1 - b[1] * c0;
 		if (fabs(det) < 1e-9)
 			break;
 		/* [b0 b1; c0 c1] [A; B] = [-vr; rT - r - vr T] */
-		A = ((-vr) * c1 - b1 * (st->rT - r - vr * T)) / det;
-		B = (b0 * (st->rT - r - vr * T) - c0 * (-vr)) / det;
+		A = ((-vr) * c1 - b[1] * (st->rT - r - vr * T)) / det;
+		B = (b[0] * (st->rT - r - vr * T) - c0 * (-vr)) / det;
 		/* time to go from the angular momentum still to gain */
 		h = r * vt;
 		hT = st->rT * st->vT;
 		dh = hT - h;
 		rm = 0.5 * (r + st->rT);
-		C = (p->mu / (r * r) - vt * vt / r) / a;
-		aT = a / (1.0 - T / tau);
-		CT = (p->mu / (st->rT * st->rT) - st->vT * st->vT / st->rT) / aT;
+		C = (mu / (r * r) - vt * vt / r) / a;
+		aT = T < T1 ? a / (1.0 - T / tau) : amax;
+		CT = (mu / (st->rT * st->rT) - st->vT * st->vT / st->rT) / aT;
 		fr = A + C;
 		frT = A + B * T + CT;
 		frd = (frT - fr) / T;
 		ft = 1.0 - fr * fr / 2.0;
 		ftd = -fr * frd;
 		ftdd = -frd * frd / 2.0;
-		dv = dh / rm + ve * T * (ftd + ftdd * tau) + ftdd * ve * T * T / 2.0;
-		dv /= (ft + ftd * tau + ftdd * tau * tau);
+		/* int a (ft + ftd t + ftdd t^2) dt = dh / rm, for the velocity gain b0 */
+		if (T <= T1) {                         /* full thrust throughout: closed form */
+			dv = dh / rm + ve * T * (ftd + ftdd * tau) + ftdd * ve * T * T / 2.0;
+			dv /= (ft + ftd * tau + ftdd * tau * tau);
+		} else {                               /* with the capped phase: Newton on T */
+			double Tn = T, g, dg, aTn;
+			int k;
+			for (k = 0; k < 4; k++) {
+				burn_ints(Tn, tau, ve, T1, amax, b);
+				g = ft * b[0] + ftd * b[1] + ftdd * b[2] - dh / rm;
+				aTn = Tn < T1 ? a / (1.0 - Tn / tau) : amax;
+				dg = aTn * (ft + ftd * Tn + ftdd * Tn * Tn);
+				if (!(dg > 1e-9))
+					break;
+				Tn = clamp(Tn - g / dg, 1.0, Tmax);
+			}
+			burn_ints(Tn, tau, ve, T1, amax, b);
+			dv = b[0];
+		}
 		if (!(dv > 0.0))
 			break;
-		T = tau * (1.0 - exp(-dv / ve));
+		st->peg_limited = dv > dv_avail;
+		T = t_of_dv(dv, tau, ve, T1, amax);
 	}
 	if (isfinite(A) && isfinite(B) && isfinite(T)) {
-		st->A = A; st->B = B; st->T = T;
+		st->A = A; st->B = B; st->T = clamp(T, 1.0, Tmax);
 		st->peg_ok = 1;
 	}
+}
+
+/* PEG steering direction d: re-plan every peg_cycle (the target plane through the current position; with the kick
+ * stage, the J2 apogee correction when correct_j2), then the linear-tangent law with plane steering.
+ * a_full: full-thrust acceleration; a_now: the acceleration flown now. */
+static void peg_steer(LvState *st, const LvParams *p, const LvSensors *s, double a_full, double a_now, double dv_avail,
+                      int correct_j2, LvCommands *c, double *d)
+{
+	double r_hat[3], h_hat[3], r, vr, vt, C, fr, fn, ft, u[3], amax = p->g_max * G0;
+	int i;
+	unit(s->r, r_hat);
+	r = norm(s->r);
+	vr = dot(s->v, r_hat);
+	if (s->t - st->t_upd >= p->peg_cycle && (!st->peg_ok || st->t_upd < -1e8 || st->T - (s->t - st->t_upd) > p->peg_freeze)) {
+		plane_through(s->r, p->target_incl * DEG, p->southward, u, st->n);
+		comb(st->roll_sign, st->n, 0.0, st->n, st->nroll);
+		cross(st->n, r_hat, h_hat);
+		unit(h_hat, h_hat);
+		vt = dot(s->v, h_hat);
+		peg_update(st, p->mu, r, vr, vt, a_full, p->ve[1], amax, dv_avail);
+		if (correct_j2 && st->use_kick && st->peg_ok) {
+			/* predicted insertion state (target perigee, ahead along the plane by the downrange still to fly),
+			 * coasted with J2 to apogee: move the aim point by the miss, rebuild the target speed */
+			double phi = 0.5 * (vt + st->vT) * st->T / r, rc[3], vc[3];
+			for (i = 0; i < 3; i++) {
+				rc[i] = st->rT * (cos(phi) * r_hat[i] + sin(phi) * h_hat[i]);
+				vc[i] = st->vT * (-sin(phi) * r_hat[i] + cos(phi) * h_hat[i]);
+			}
+			st->ra_pred = apogee_j2(p, rc, vc);
+			st->ra_aim += clamp(p->re + p->target_alt - st->ra_pred, -20e3, 20e3);
+			st->vT = sqrt(p->mu * (2.0 / st->rT - 2.0 / (st->rT + st->ra_aim)));
+		}
+		st->t_upd = s->t;
+		st->t_cut = s->t + st->T;
+	}
+	cross(st->n, r_hat, h_hat);
+	unit(h_hat, h_hat);
+	vt = dot(s->v, h_hat);
+	c->vn = dot(s->v, st->n);
+	C = (p->mu / (r * r) - vt * vt / r) / a_now;
+	fr = clamp(st->A + st->B * (s->t - st->t_upd) + C, -0.9, 0.9);
+	c->tgo = st->t_cut - s->t;
+	fn = clamp(-c->vn / (a_now * (c->tgo > 10.0 ? c->tgo : 10.0)), -p->fn_max, p->fn_max);
+	ft = sqrt(clamp(1.0 - fr * fr - fn * fn, 0.0, 1.0));
+	for (i = 0; i < 3; i++)
+		d[i] = fr * r_hat[i] + ft * h_hat[i] + fn * st->n[i];
+	unit(d, d);
+	c->peg_A = st->A;
+	c->peg_B = st->B;
+}
+
+/* throttle for engine eng: the acceleration cap (the full thrust from the sensed thrust and the last command) and,
+ * when q_on, the dynamic-pressure limiter on the predicted q */
+static double throttle(LvState *st, const LvParams *p, const LvSensors *s, int eng, int q_on)
+{
+	double thr = 1.0, tl = st->thr_last[eng], qp;
+	if (p->g_max > 0.0 && tl > 0.05 && s->thrust[eng] > 100.0) {
+		double afull = s->thrust[eng] / tl / s->mass;
+		if (afull * thr > p->g_max * G0)
+			thr = p->g_max * G0 / afull;
+	}
+	if (q_on && p->q_max > 0.0) {
+		qp = s->qbar + st->qdot * p->q_lead;
+		thr = fmin(thr, 1.0 - p->q_gain * (qp - p->q_max) / p->q_max);
+	}
+	thr = clamp(thr, p->thr_min, 1.0);
+	st->thr_last[eng] = thr;
+	return thr;
+}
+
+/* the velocity the stage-2 propellant above the reserve can give, at mass m */
+static double dv_left(const LvParams *p, double m, double prop)
+{
+	double mp = prop - p->prop_reserve;
+	if (mp <= 0.0)
+		return 1.0;
+	if (mp > 0.99 * m)
+		mp = 0.99 * m;
+	return p->ve[1] * log(m / (m - mp));
 }
 
 /* attitude: put body x on d (inertial); roll body y on the plane normal. Gimbal and reaction-jet commands. */
@@ -306,19 +451,24 @@ static void attitude(LvState *st, const LvParams *p, const LvSensors *s, LvComma
 void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 {
 	LvState *st = (LvState *)state;
-	double r_hat[3], h_hat[3], r, vr, vt, a, k, vair[3], d[3], fn, fr, ft, C, hv[3], vg[3], v2, sma, ev[3], e, cE, sE, M, ra, dv, tb;
+	double r_hat[3], h_hat[3], r, a, k, vair[3], d[3], hv[3], vg[3], v2, sma, ev[3], e, cE, sE, M, ra, dv, tb;
 	int eng, i;
 	unit(s->r, r_hat);
 	cross(st->n, r_hat, h_hat);              /* downrange horizontal in the target plane */
 	unit(h_hat, h_hat);
 	r = norm(s->r);
-	vr = dot(s->v, r_hat);
-	vt = dot(s->v, h_hat);
 	c->vn = dot(s->v, st->n);
 	c->tgo = 0.0;
 	c->throttle[0] = c->throttle[1] = c->throttle[2] = 0.0;
-	if (s->thrust[0] > st->thrust1_max)
-		st->thrust1_max = s->thrust[0];
+	if (s->thrust[0] > st->thrust1_max && st->thr_last[0] > 0.05)
+		st->thrust1_max = s->thrust[0] / st->thr_last[0];   /* full-throttle thrust seen */
+	if (s->t > st->t_prev) {                 /* dq/dt, filtered (0.5 s) */
+		double dt = s->t - st->t_prev;
+		st->qdot += ((s->qbar - st->q_prev) / dt - st->qdot) * fmin(1.0, dt / 0.5);
+	}
+	st->t_prev = s->t;
+	st->q_prev = s->qbar;
+	c->blend = 0;
 
 	switch (st->mode) {
 	case LV_PAD:
@@ -331,7 +481,7 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 		}
 		break;
 	case LV_VERTICAL:
-		c->throttle[0] = 1.0;
+		c->throttle[0] = throttle(st, p, s, 0, 1);
 		memcpy(c->dcmd, r_hat, sizeof(r_hat));
 		if (s->t - st->t_release >= p->kick_t) {
 			st->t_kick = s->t;
@@ -339,7 +489,7 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 		}
 		break;
 	case LV_KICK:
-		c->throttle[0] = 1.0;
+		c->throttle[0] = throttle(st, p, s, 0, 1);
 		k = clamp((s->t - st->t_kick) * p->kick_rate, 0.0, p->kick_deg) * DEG;
 		comb(cos(k), r_hat, sin(k), st->kick_dir, c->dcmd);
 		/* hand over to the gravity turn once the air-relative velocity has followed the kick */
@@ -349,9 +499,29 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 			st->mode = LV_GRAVITY_TURN;
 		break;
 	case LV_GRAVITY_TURN:
-		c->throttle[0] = 1.0;
+		c->throttle[0] = throttle(st, p, s, 0, 1);
 		to_inertial(s->Cbi, s->vab, vair);
 		unit(vair, c->dcmd);
+		if (p->q_blend > 0.0 && s->qbar < p->q_blend && s->alt > 30e3) {
+			/* blend towards the stage-2 command PEG predicts (stage-2 ignition mass and thrust), the angle of
+			 * attack limited by aq_blend / q */
+			double a2 = p->thrust2 / p->m2_ign, d2[3], w[3], cang, ang, lim, kb;
+			peg_steer(st, p, s, a2, a2, dv_left(p, p->m2_ign, s->prop[1]), 0, c, d2);
+			cang = clamp(dot(c->dcmd, d2), -1.0, 1.0);
+			ang = acos(cang);
+			if (!st->blend)
+				st->t_blend = s->t;
+			lim = fmin(p->aq_blend / fmax(s->qbar / 1e3, 1e-3), p->blend_rate * (s->t - st->t_blend)) * DEG;
+			kb = ang < lim ? ang : lim;
+			comb(1.0, d2, -cang, c->dcmd, w);
+			if (norm(w) > 1e-9) {
+				unit(w, w);
+				comb(cos(kb), c->dcmd, sin(kb), w, d);
+				memcpy(c->dcmd, d, sizeof(d));
+			}
+			st->blend = c->blend = 1;
+			c->tgo = 0.0;
+		}
 		memcpy(st->hold, c->dcmd, sizeof(st->hold));
 		if (s->t - st->t_release > 30.0 && s->thrust[0] < 0.05 * st->thrust1_max) {
 			st->t_meco = s->t;
@@ -365,58 +535,39 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 		if (s->t - st->t_meco >= p->ign_delay) {
 			c->throttle[1] = 1.0;
 			st->mode = LV_PEG;
-			st->peg_ok = 0;
+			st->peg_ok = st->blend;            /* the blend's solution seeds the first iteration */
 			st->t_upd = -1e9;
 		}
 		break;
 	case LV_PEG:
-		c->throttle[1] = 1.0;
 		a = norm(s->fb);
 		if (a < 0.5)                           /* engine still building up thrust: hold */
 			a = s->thrust[1] / s->mass;
 		if (a > 0.5) {
-			if (s->t - st->t_upd >= p->peg_cycle && (!st->peg_ok || st->T - (s->t - st->t_upd) > p->peg_freeze)) {
-				/* the target plane: through the current position with the target inclination */
-				plane_through(s->r, p->target_incl * DEG, p->southward, d, st->n);
-				comb(st->roll_sign, st->n, 0.0, st->n, st->nroll);
-				cross(st->n, r_hat, h_hat);
-				unit(h_hat, h_hat);
-				vt = dot(s->v, h_hat);
-				c->vn = dot(s->v, st->n);
-				peg_update(st, p, r, vr, vt, a, p->ve[1]);
-				if (st->use_kick && st->peg_ok) {
-					/* predicted insertion state (target perigee, ahead along the plane by the downrange still to
-					 * fly), coasted with J2 to apogee: move the aim point by the miss, rebuild the target speed */
-					double phi = 0.5 * (vt + st->vT) * st->T / r, rc[3], vc[3];
-					for (i = 0; i < 3; i++) {
-						rc[i] = st->rT * (cos(phi) * r_hat[i] + sin(phi) * h_hat[i]);
-						vc[i] = st->vT * (-sin(phi) * r_hat[i] + cos(phi) * h_hat[i]);
-					}
-					st->ra_pred = apogee_j2(p, rc, vc);
-					st->ra_aim += clamp(p->re + p->target_alt - st->ra_pred, -20e3, 20e3);
-					st->vT = sqrt(p->mu * (2.0 / st->rT - 2.0 / (st->rT + st->ra_aim)));
-				}
-				st->t_upd = s->t;
-				st->t_cut = s->t + st->T;
-			}
-			C = (p->mu / (r * r) - vt * vt / r) / a;
-			fr = clamp(st->A + st->B * (s->t - st->t_upd) + C, -0.9, 0.9);
-			c->tgo = st->t_cut - s->t;
-			fn = clamp(-c->vn / (a * (c->tgo > 10.0 ? c->tgo : 10.0)), -p->fn_max, p->fn_max);
-			ft = sqrt(clamp(1.0 - fr * fr - fn * fn, 0.0, 1.0));
-			for (i = 0; i < 3; i++)
-				d[i] = fr * r_hat[i] + ft * h_hat[i] + fn * st->n[i];
-			unit(d, c->dcmd);
+			double a_full = a / (st->thr_last[1] > 0.05 ? st->thr_last[1] : 1.0);
+			peg_steer(st, p, s, a_full, a, dv_left(p, s->mass, s->prop[1]), 1, c, c->dcmd);
 			memcpy(st->hold, c->dcmd, sizeof(st->hold));
 		} else
 			memcpy(c->dcmd, st->hold, sizeof(st->hold));
+		c->peg_limited = st->peg_limited;
+		c->throttle[1] = throttle(st, p, s, 1, 0);
 		if (!st->fairing_done && s->alt > p->fairing_alt && s->qbar < p->fairing_qbar)
 			st->fairing_done = 1;
-		if ((st->peg_ok && s->t >= st->t_cut)                                            /* predicted cutoff */
-		    || (st->peg_ok && s->t - st->t_upd > 2.0 && s->thrust[1] < 1.0 && a < 0.5)) {   /* propellant out */
-			c->throttle[1] = 0.0;
-			st->t_cut2 = s->t;
-			st->mode = st->use_kick ? LV_SEP2 : LV_ORBIT;
+		{
+			/* cutoff: the target orbital energy reached (half a cycle ahead), or the reserve reached; the predicted
+			 * time as a backstop; propellant out */
+			double v2c = dot(s->v, s->v), E = 0.5 * v2c - p->mu / r, ET = 0.5 * st->vT * st->vT - p->mu / st->rT, fi[3], Ed, dtc;
+			to_inertial(s->Cbi, s->fb, fi);
+			Ed = dot(s->v, fi);
+			dtc = 1.0 / 60.0;
+			if ((st->peg_ok && c->tgo < p->peg_freeze + 5.0 && E + 0.5 * Ed * dtc >= ET)
+			    || (st->peg_ok && s->prop[1] <= p->prop_reserve)
+			    || (st->peg_ok && s->t >= st->t_cut + 5.0)
+			    || (st->peg_ok && s->t - st->t_upd > 2.0 && s->thrust[1] < 1.0 && a < 0.5)) {
+				c->throttle[1] = 0.0;
+				st->t_cut2 = s->t;
+				st->mode = st->use_kick ? LV_SEP2 : LV_ORBIT;
+			}
 		}
 		break;
 	case LV_SEP2:

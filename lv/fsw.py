@@ -10,19 +10,21 @@ D, I = ctypes.c_double, ctypes.c_int
 
 class Sensors(ctypes.Structure):
 	_fields_ = [("t", D), ("r", D * 3), ("v", D * 3), ("Cbi", D * 9), ("w", D * 3), ("vab", D * 3), ("fb", D * 3),
-	            ("qbar", D), ("alt", D), ("mass", D), ("cg_x", D), ("inertia", D * 3), ("thrust", D * 3), ("lat0", D)]
+	            ("qbar", D), ("alt", D), ("mass", D), ("cg_x", D), ("inertia", D * 3), ("thrust", D * 3), ("lat0", D), ("prop", D * 3)]
 
 
 class Commands(ctypes.Structure):
 	_fields_ = [("throttle", D * 3), ("gimbal", (D * 2) * 2), ("rcs", D * 3), ("release", I), ("sep1", I), ("fairing", I),
-	            ("sep2", I), ("mode", I), ("dcmd", D * 3), ("att_err_deg", D), ("tgo", D), ("peg_A", D), ("peg_B", D), ("vn", D)]
+	            ("sep2", I), ("mode", I), ("dcmd", D * 3), ("att_err_deg", D), ("tgo", D), ("peg_A", D), ("peg_B", D), ("vn", D), ("peg_limited", I), ("blend", I)]
 
 
 class Params(ctypes.Structure):
 	_fields_ = [("target_alt", D), ("insert_peri", D), ("target_incl", D), ("southward", I), ("kick_t", D), ("kick_deg", D), ("kick_rate", D),
 	            ("ve", D * 3), ("x_eng", D * 2), ("kick_thrust", D), ("circ_tol", D), ("gimbal_max", D), ("wn", D), ("zeta", D),
 	            ("rate_max", D), ("rcs_max", D), ("rcs_max_py", D), ("wn_rcs", D), ("rate_max_rcs", D), ("wn_roll", D), ("fairing_alt", D), ("fairing_qbar", D), ("sep_delay", D), ("ign_delay", D),
-	            ("peg_cycle", D), ("peg_freeze", D), ("fn_max", D), ("mu", D), ("re", D), ("omega_e", D)]
+	            ("peg_cycle", D), ("peg_freeze", D), ("fn_max", D), ("mu", D), ("re", D), ("omega_e", D),
+	            ("g_max", D), ("q_max", D), ("q_lead", D), ("q_gain", D), ("thr_min", D), ("prop_reserve", D), ("m2_ign", D), ("thrust2", D),
+	            ("q_blend", D), ("aq_blend", D), ("blend_rate", D)]
 
 
 MODES = ["PAD", "VERTICAL", "KICK", "GRAVITY_TURN", "STAGING", "PEG", "SEP2", "COAST", "CIRC", "ORBIT"]

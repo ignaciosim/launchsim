@@ -103,6 +103,7 @@ class Plant:
 		s.inertia[:] = [f["inertia/i%s-slugs_ft2" % a] * SLUGFT2 for a in ("xx", "yy", "zz")]
 		s.thrust[:] = [f["propulsion/engine[%d]/thrust-lbs" % i] * LBF for i in (0, 1, 2)]
 		s.lat0 = math.atan2(s.r[2], math.hypot(s.r[0], s.r[1]))
+		s.prop[:] = [(f["propulsion/tank[%d]/contents-lbs" % i] + f["propulsion/tank[%d]/contents-lbs" % (i + 1)]) * 0.45359237 for i in (0, 2, 4)]
 
 	def act(self, c, gimbal_max, dt):
 		f = self.f
@@ -132,7 +133,7 @@ class Plant:
 
 COLS = ["t_s", "mode", "alt_km", "downrange_km", "v_inertial_mps", "v_air_mps", "mach", "qbar_kpa", "alpha_deg", "beta_deg",
         "theta_deg", "att_err_deg", "gimbal_pitch_deg", "gimbal_yaw_deg", "rcs_roll_nm", "rcs_pitch_nm", "rcs_yaw_nm", "roll_rate_dps", "mass_kg",
-        "thrust_kn", "accel_g", "tgo_s", "vn_mps", "perigee_km", "apogee_km", "incl_deg", "r_alt_km", "sma_alt_km"]
+        "thrust_kn", "accel_g", "tgo_s", "vn_mps", "perigee_km", "apogee_km", "incl_deg", "r_alt_km", "sma_alt_km", "throttle", "blend", "peg_limited"]
 
 
 def main():
@@ -155,7 +156,8 @@ def main():
 	fsw.init()
 	r0 = np.array(fsw.s.r)
 	rows, events, step, next_rec, last_mode, t_cut, transfer = [], [], 0, 0.0, -1, None, None
-	stats = {"qmax": (0.0, 0.0), "alpha_q": 0.0, "gimbal": 0.0, "att": 0.0}
+	stats = {"qmax": (0.0, 0.0), "alpha_q": 0.0, "gimbal": 0.0, "att": 0.0, "g": (0.0, 0.0), "att2": 0.0, "limited": False, "thr": (1.0, 0.0)}
+	t_peg = None
 	c = fsw.c
 	while True:
 		f = plant.f
@@ -167,6 +169,8 @@ def main():
 				last_mode = c.mode
 				if c.mode == M["ORBIT"]:
 					t_cut = fsw.s.t
+				if c.mode == M["PEG"]:
+					t_peg = fsw.s.t
 				if c.mode == M["SEP2"]:
 					transfer = elements(np.array(fsw.s.r), np.array(fsw.s.v))
 		plant.act(c, fsw.p.gimbal_max, DT)
@@ -185,6 +189,17 @@ def main():
 		stats["gimbal"] = max(stats["gimbal"], math.degrees(np.abs(plant.gim).max()))
 		if c.mode in (M["GRAVITY_TURN"], M["PEG"], M["CIRC"]):
 			stats["att"] = max(stats["att"], c.att_err_deg)
+		if t_peg is not None and t - t_peg < 20.0:
+			stats["att2"] = max(stats["att2"], c.att_err_deg)
+		if c.mode == M["PEG"]:
+			stats["limited"] = bool(c.peg_limited)       # as it stands at cutoff
+		m_now = f["inertia/mass-slugs"] * SLUG
+		g_now = math.sqrt(sum((f["forces/fb%s-total-lbs" % k] * LBF / m_now) ** 2 for k in "xyz")) / 9.80665
+		if g_now > stats["g"][0] and c.mode != M["PAD"]:
+			stats["g"] = (g_now, t)
+		thr = c.throttle[1] if c.mode >= M["PEG"] else c.throttle[0]
+		if c.mode in (M["VERTICAL"], M["KICK"], M["GRAVITY_TURN"], M["PEG"]) and thr < stats["thr"][0]:
+			stats["thr"] = (thr, t)
 		if t + 1e-9 >= next_rec:
 			r = np.array([f["position/eci-%s-ft" % k] * FT for k in "xyz"])
 			v = np.array([f["velocities/eci-%s-fps" % k] * FT for k in "xyz"])
@@ -197,7 +212,8 @@ def main():
 			             math.degrees(plant.gim[eng, 0]), math.degrees(plant.gim[eng, 1]), c.rcs[0], c.rcs[1], c.rcs[2], math.degrees(f["velocities/p-rad_sec"]),
 			             m, sum(f["propulsion/engine[%d]/thrust-lbs" % i] for i in (0, 1, 2)) * LBF / 1e3,
 			             math.sqrt(sum((f["forces/fb%s-total-lbs" % k] * LBF / m) ** 2 for k in "xyz")) / 9.80665,
-			             c.tgo, c.vn, pe, apo, inc, (np.linalg.norm(r) - RE) / 1e3, (pe + apo) / 2.0])
+			             c.tgo, c.vn, pe, apo, inc, (np.linalg.norm(r) - RE) / 1e3, (pe + apo) / 2.0,
+			             c.throttle[1] if c.mode >= M["PEG"] else c.throttle[0], c.blend, c.peg_limited])
 			next_rec += 0.5
 		if t >= a.tmax or (t_cut is not None and t >= t_cut + a.coast):
 			break
@@ -216,6 +232,9 @@ def main():
 	print("events:", ", ".join("%s T+%.1f" % (n, t) for t, n in events))
 	print("max q %.1f kPa at T+%.0f s; max alpha*q %.1f deg*kPa; max gimbal %.2f deg; max attitude error (guided phases) %.2f deg" % (
 		stats["qmax"][0] / 1e3, stats["qmax"][1], stats["alpha_q"], stats["gimbal"], stats["att"]))
+	print("max acceleration %.2f g at T+%.0f s; lowest throttle %.2f at T+%.0f s; attitude error in the first 20 s of stage-2 guidance %.2f deg%s" % (
+		stats["g"][0], stats["g"][1], stats["thr"][0], stats["thr"][1], stats["att2"],
+		"; PEG WAS PROPELLANT-LIMITED (target out of reach)" if stats["limited"] else ""))
 	if transfer:
 		print("stage-2 cutoff: transfer orbit %.1f x %.1f km, inclination %.3f deg" % transfer[:3])
 	print("final: perigee %.1f km, apogee %.1f km, inclination %.3f deg (target %g km circular, %.2f deg); propellant left: stage 2 %.1f kg%s, kick stage %.2f kg" % (

@@ -18,14 +18,20 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 1 | Fly JSBSim's stock J246 launcher example | Flies, but does not reach orbit (by design of the example) |
 | 2 | Electron-class two-stage launcher, our own vehicle model and flight software, closed loop to a 250 km orbit | 249 x 251 km, inclination 97.39 deg |
 | 3 | Kick stage added: 500 km sun-synchronous orbit | 498 x 503 km, inclination 97.39 deg (target 500 km, 97.40 deg) |
+| 4 | Hardening: throttling (4.5 g cap, 30 kPa max-q limiter), propellant guard in the stage-2 guidance, smooth stage-1 → stage-2 hand-over | Same orbit (498 x 503 km); max q 35.6 → 30.4 kPa, peak 5.6 → 4.5 g, attitude step at stage-2 start 23° → 1°, and an impossible target now fails gracefully |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
-*Reference mission (step 3). Eight panels cover the ascent (0–460 s):*
+*Reference mission (step 4). Eight panels cover the ascent (0–460 s):*
 - *blue: stage 1;*
 - *orange: stage 2;*
 - *grey: unpowered coasting;*
-- *dotted lines: stage separation, stage-2 ignition, stage-2 cutoff.*
+- *dotted lines: stage separation, stage-2 ignition, stage-2 cutoff;*
+- *dashed lines: the dynamic-pressure limit (30 kPa) and the acceleration cap (4.5 g);*
+- *shaded band (angle-of-attack panel): the stage-1 → stage-2 attitude blend.*
+
+*The throttle panel shows the two throttle-downs of stage 1 (the max-q dip around T+55 s, then the acceleration cap
+before burnout) and the one at the end of stage 2.*
 
 *The ninth panel (bottom right) covers the whole mission: perigee and apogee of the orbit as the vehicle climbs onto
 the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (green).*
@@ -67,16 +73,23 @@ the data ship next to the Python module.
 
 The flight prints a short report:
 
-    events: PAD T+0.0, VERTICAL T+0.0, KICK T+8.0, GRAVITY_TURN T+16.3, STAGING T+149.7, PEG T+152.7, SEP2 T+428.3, COAST T+429.3, CIRC T+3073.0, ORBIT T+3199.5
-    max q 35.6 kPa at T+62 s; max alpha*q 18.7 deg*kPa; max gimbal 0.75 deg; max attitude error (guided phases) 22.94 deg
-    stage-2 cutoff: transfer orbit 200.0 x 487.0 km, inclination 97.393 deg
-    final: perigee 497.8 km, apogee 503.0 km, inclination 97.394 deg (target 500 km circular, 97.40 deg); propellant left: stage 2 35.9 kg (at separation), kick stage 13.96 kg
+    events: PAD T+0.0, VERTICAL T+0.0, KICK T+8.0, GRAVITY_TURN T+16.3, STAGING T+153.6, PEG T+156.6, SEP2 T+431.6, COAST T+432.6, CIRC T+3076.0, ORBIT T+3202.4
+    max q 30.4 kPa at T+60 s; max alpha*q 17.1 deg*kPa; max gimbal 0.33 deg; max attitude error (guided phases) 10.76 deg
+    max acceleration 4.50 g at T+421 s; lowest throttle 0.80 at T+154 s; attitude error in the first 20 s of stage-2 guidance 0.98 deg
+    stage-2 cutoff: transfer orbit 200.0 x 487.3 km, inclination 97.392 deg
+    final: perigee 497.9 km, apogee 503.1 km, inclination 97.393 deg (target 500 km circular, 97.40 deg); propellant left: stage 2 45.5 kg (at separation), kick stage 13.96 kg
+
+The "max attitude error" of 10.8° is the last fraction of a second of the kick-stage burn, where the direction of the
+remaining velocity to gain becomes noisy (5.3); in steady flight the error stays under 2°. If stage 2 cannot reach
+its target, the third line ends with `PEG WAS PROPELLANT-LIMITED (target out of reach)`.
 
 ### Other ways to run it
 
     PYTHONPATH=.pylib python3 lv/fly.py --coast 5800                # also fly one full orbit after the last burn
     PYTHONPATH=.pylib python3 lv/fly.py --alt 250 --peri 0 --out results/direct   # no kick stage: stage 2 straight to 250 km
     PYTHONPATH=.pylib python3 lv/fly.py --alt 450 --incl 45 --set kick_deg=5 wn=3 --out results/x
+    PYTHONPATH=.pylib python3 lv/fly.py --set g_max=0 q_max=0 q_blend=0 --out results/step3   # step 3 behaviour: no throttling, no blend
+    PYTHONPATH=.pylib python3 lv/fly.py --alt 500 --peri 0 --out results/short   # an impossible target: watch the guard
     python3 lv/plot.py results/x
 
 | Option | Default | Meaning |
@@ -86,7 +99,7 @@ The flight prints a short report:
 | `--incl` | 97.4 | Target inclination [deg] (97.4 deg at 500 km is sun-synchronous) |
 | `--coast` | 60 | Keep simulating this long after the final burn [s]. With 5800 (one orbit) it also reports the altitude range over that orbit |
 | `--tmax` | 12000 | Hard stop [s] |
-| `--set name=value ...` | | Override any flight-software parameter (see [5.5](#55-parameters)) |
+| `--set name=value ...` | | Override any flight-software parameter (see [5.6](#56-parameters)) |
 | `--out` | results/electron | Output folder (`trajectory.csv`, `summary.txt`) |
 
 Whenever you change the C code, rebuild with `./build.sh`. The harness refuses to start if the library is missing,
@@ -168,19 +181,20 @@ A rocket engine's thrust is lower at sea level than in vacuum. The surrounding a
 - Our stage-1 cluster gives 183 kN at sea level and 200 kN in vacuum.
 - The thrust-to-weight ratio at lift-off is about 1.45 (183 kN against a 12.86 t × 9.81 m/s² weight). The rocket
   starts slowly, and that slow start is exactly where gravity losses build up.
-- As propellant burns the vehicle gets lighter, so acceleration climbs. At stage-1 burnout it reaches 5.6 g.
-  Real launchers throttle back to limit this. Ours does not yet (see section 9).
+- As propellant burns the vehicle gets lighter, so acceleration climbs. At full thrust it would reach 5.6 g at
+  stage-1 burnout and 5.2 g at stage-2 burnout. Real launchers throttle back to limit this, and since step 4 ours
+  does too (3.10).
 
 ### 3.4 The atmosphere: dynamic pressure, max q, and the gravity turn
 
 Aerodynamic forces scale with the **dynamic pressure** `q = ½ ρ v²`, where ρ is the air density.
 - On the way up, speed grows while density falls.
-- So q rises, peaks, and falls again. The peak is **max q**: 35.6 kPa at T+62 s, 10.9 km altitude, Mach 1.5 in our
-  reference flight.
+- So q rises, peaks, and falls again. The peak is **max q**. At full thrust it would be 35.6 kPa at T+62 s,
+  10.9 km altitude, Mach 1.5. Since step 4 the flight software throttles down to hold it near 30 kPa (3.10).
 
 Max q is when the structure is loaded the most. A rocket is a long thin tube that tolerates **axial** load (along
 its length) well and **side** load badly. The side load grows with q times the **angle of attack** α (the angle
-between the vehicle axis and the oncoming air), so launchers watch the product **α·q**. Ours peaks at 19 deg·kPa.
+between the vehicle axis and the oncoming air), so launchers watch the product **α·q**. Ours peaks at 17 deg·kPa.
 
 This is why the ascent through the atmosphere uses a **gravity turn**:
 1. The rocket rises vertically for a few seconds.
@@ -286,6 +300,40 @@ One consequence shows up in the CSV:
 
 ---
 
+### 3.10 Throttling, and handing over from stage 1 to stage 2
+
+**Why a liquid engine can throttle.** All three of our stages burn liquid propellants, pumped from tanks into the
+combustion chamber. Pump less, and the engine makes proportionally less thrust at about the same specific impulse.
+A solid motor, once lit, burns as its grain was cast. Real engines throttle only down to a point, below which
+combustion becomes unstable. We ASSUME 50 % for our engines (`thr_min`); the real Rutherford figure isn't published.
+
+**Acceleration cap.** As the tanks drain, the same thrust pushes less mass, so acceleration climbs toward burnout.
+Payloads, and the structure carrying them, are specified for a maximum g. The cure is to throttle down so that
+thrust ÷ mass stays at the cap (4.5 g here). It costs a little performance: the burn lasts longer, and every second
+of burning while climbing is spent partly holding the vehicle up against gravity ("gravity loss"). In our mission
+the cost was too small to measure (7.3).
+
+**Max-q throttling (the "throttle bucket").** Through the densest air, many launchers throttle down for a few
+seconds so that dynamic pressure, and with it the side load α·q, stays under the structure's limit. Ours does it in
+closed loop: it predicts q a few seconds ahead from its rate of change and throttles down by as much as the
+prediction exceeds 30 kPa. The bucket lasts from T+45 s to T+64 s and goes down to 86 % throttle.
+
+This has a side effect worth understanding. A slower vehicle in the gravity turn is bent over sooner by gravity, so
+the whole trajectory ends up flatter, which is better for orbit energy (the kick-angle sweep in 7.3 showed the same
+thing). In our case this left 10 kg more stage-2 propellant. It is not free performance from throttling: flattening
+the trajectory with a bigger kick would raise max q, and the limiter gets the flatter path while keeping the load
+capped.
+
+**The hand-over between stages.** Stage 1 flies at zero angle of attack (the gravity turn). Stage 2's guidance (PEG,
+5.3) computes the best direction for reaching orbit. In our mission that is flatter than the flight path: about 6°
+below the velocity at stage-2 ignition. If
+stage 2 simply starts guiding, the vehicle must swing over right at ignition, and in step 3 that was a 23° swing.
+Launchers avoid this by starting the swing during the last seconds of stage 1. By then the air is so thin that
+leaving zero angle of attack costs almost no load: at q = 0.1 kPa, 6° of α is 0.6 deg·kPa, against 17 at max q. Our
+flight software does this once q falls below 1 kPa. It asks PEG what it would command for stage 2 (using stage 2's
+mass and thrust) and turns toward that, with α limited both by α·q ≤ 5 deg·kPa and by a 1°/s ramp from the start.
+Stage 2 then starts within 1° of its first command.
+
 ## 4. The vehicle model
 
 File: `aircraft/electron/electron.xml`. The numbers are **approximate public figures** for an Electron-class
@@ -371,7 +419,7 @@ LV_Step(state, &p, &sensors, &cmd);   // every control cycle (60 Hz)
 
 | Inputs (`LvSensors`) | Outputs (`LvCommands`) |
 |---|---|
-| Time; inertial position and velocity; attitude matrix (body→ECI); body rates; air-relative velocity in body axes; accelerometer specific force; dynamic pressure; altitude; mass, CG, inertia; engine thrusts | Throttle per engine (0–1); gimbal pitch and yaw for stages 1 and 2; reaction-jet moments (roll, pitch, yaw); discrete events (release, stage-1 separation, fairing jettison, stage-2 separation); telemetry: mode, commanded direction, attitude error, time to go, guidance coefficients, out-of-plane speed |
+| Time; inertial position and velocity; attitude matrix (body→ECI); body rates; air-relative velocity in body axes; accelerometer specific force; dynamic pressure; altitude; mass, CG, inertia; engine thrusts; usable propellant left per stage (tank gauging) | Throttle per engine (0–1); gimbal pitch and yaw for stages 1 and 2; reaction-jet moments (roll, pitch, yaw); discrete events (release, stage-1 separation, fairing jettison, stage-2 separation); telemetry: mode, commanded direction, attitude error, time to go, guidance coefficients, out-of-plane speed, "PEG propellant-limited" flag, "blending" flag |
 
 For now the "sensors" are the simulator's true values. Mass, CG, inertia and thrust are also truth; a real vehicle
 would estimate them. Replacing truth with sensor and navigation models is a planned next step.
@@ -384,11 +432,11 @@ and events. The attitude controller (5.4) then turns the vehicle toward that dir
 | # | Mode | What happens | Leaves when |
 |---|---|---|---|
 | 0 | PAD | Stage-1 ignition, held down, pointing straight up | Thrust > 1.1 × weight, then release |
-| 1 | VERTICAL | Vertical rise, clears the pad | 8 s after release |
+| 1 | VERTICAL | Vertical rise, clears the pad. Throttle law active (5.5) from here to stage-1 burnout | 8 s after release |
 | 2 | KICK | Tilts 4° (at 1°/s) toward the launch direction | The velocity vector has followed the tilt |
-| 3 | GRAVITY_TURN | Nose along the air-relative velocity (zero α) | Stage-1 thrust falls below 5 % of its peak (propellant out) |
+| 3 | GRAVITY_TURN | Nose along the air-relative velocity (zero α). Below q = 1 kPa, blends toward stage 2's first command (5.3) | Stage-1 thrust falls below 5 % of its full-throttle peak (propellant out) |
 | 4 | STAGING | Holds attitude; stage 1 separates after 1 s; stage 2 ignites after 3 s | Stage-2 ignition |
-| 5 | PEG | Closed-loop guidance to the target (5.3). Fairing jettison above 110 km | Predicted cutoff time reached, or propellant out |
+| 5 | PEG | Closed-loop guidance to the target (5.3). Acceleration cap (5.5). Fairing jettison above 110 km | Target orbital energy reached; or the propellant reserve reached (target out of reach); or 5 s past the predicted cutoff (backstop); or propellant out |
 | 6 | SEP2 | Stage-2 cutoff; kick stage separates after 1 s | Separation (only with a kick stage; otherwise straight to ORBIT) |
 | 7 | COAST | Half an orbit on reaction jets, nose along the local horizontal. Pre-aligns on the burn direction during the last 60 s | Time of ignition = apogee time − half the burn time |
 | 8 | CIRC | Kick-stage burn, steered toward circular velocity | Speed still to gain < 0.1 m/s, or overshoot, or propellant out |
@@ -403,6 +451,20 @@ direction.
 **Gravity turn (stage 1).** Point along the air-relative velocity: it needs no computation beyond the frame change.
 This is open loop with respect to the target orbit. Stage 1 doesn't know where it is going; it just flies a
 structurally benign path. All the targeting happens on stage 2.
+
+**Blend toward stage 2 (end of stage 1).** Below q = 1 kPa (`q_blend`; about 57 km and T+135 s), each second the
+software runs the stage-2 guidance below (PEG) as if stage 2 were already burning: from the current state, with
+stage 2's ignition mass (`m2_ign`, 2662 kg) and vacuum thrust (`thrust2`, 25.8 kN). It then turns the commanded
+direction from the velocity toward that answer by an angle limited to the smaller of:
+- `aq_blend / q`: an α·q limit of 5 deg·kPa (5° at 1 kPa, 50° at 0.1 kPa);
+- `blend_rate × (time since the blend began)`: a 1°/s ramp, so the blend starts gently.
+
+The angle of attack therefore moves smoothly, by ±6° at most, while q is tiny. Stage 2 inherits both an attitude
+close to its first command and the PEG solution itself, as the starting guess for its first iteration.
+
+One limitation: the prediction ignores the stage-1 burn still to come. Early in the blend it asks for a slightly
+steeper attitude (α up to +6°), and later for a flatter one (−6° at burnout), so the blend swings through zero.
+Predicting the state at stage-1 burnout first would remove the swing.
 
 **PEG (stage 2): Powered Explicit Guidance.** This is the family of algorithms used from the Space Shuttle onwards.
 The idea:
@@ -423,7 +485,37 @@ The idea:
   iterated together.
 - *Closed loop.* The solution is recomputed every second from the current state. Any error so far (thrust
   dispersion, trajectory deviation) is corrected automatically. During the last 8 s the coefficients are frozen,
-  because the equations become ill-conditioned as T → 0. Cutoff happens at the predicted time.
+  because the equations become ill-conditioned as T → 0.
+
+**PEG with an acceleration cap.** The burn integrals above assume constant thrust, so acceleration grows as
+`a(t) = v_e / (τ − t)`, where `τ = v_e / a` is the time it would take to burn the whole current mass. With the 4.5 g
+cap, the burn has two phases instead:
+1. full thrust, until acceleration reaches the cap at `T1 = τ (1 − a / a_max)`;
+2. constant acceleration `a_max`, the throttle easing back as the mass drops.
+
+The integrals `b_n = ∫ a(t) tⁿ dt` (n = 0, 1, 2) are summed over the two phases, both of which have closed forms.
+The linear equations for A and B keep the same form: `c0 = b0·T − b1`, `c1 = b1·T − b2`. The time to go now comes
+from solving the steering-loss condition `∫ a (f_t + f_t'·t + f_t''·t²) dt = Δh / r̄` for T by Newton iteration. Its
+derivative with respect to T is just the integrand at T, so the iteration is cheap. Without a cap (`g_max = 0`) all
+of this reduces exactly to the constant-thrust formulas. This is how the Space Shuttle's PEG handled its 3-g
+phase.
+
+**Propellant guard.** The flight software reads the stage-2 propellant left (tank gauging). It converts the
+propellant above a 10 kg reserve (`prop_reserve`) into the velocity it can still give:
+`Δv_avail = v_e ln(m / (m − m_p))`. This value doesn't depend on the throttle profile. If the target needs more than
+that:
+- PEG raises the "propellant-limited" flag;
+- it keeps steering with the burn time the target needs, so the trajectory keeps its nominal shape;
+- the burn ends when the propellant reaches the reserve, short on speed.
+
+The alternative is to clamp the burn time to the propellant and still demand the target radius and zero vertical
+speed in that shorter time. It was tried first, and it fails badly: it pitches the vehicle 40° below the flight
+path (section 8).
+
+**Energy cutoff.** Stage 2 cuts off when the specific orbital energy `v²/2 − μ/r` reaches the target orbit's (the
+transfer orbit's, with a kick stage), anticipating half a control cycle. Energy only grows while the engine pushes
+forward, and unlike a predicted cutoff time it stays right when the throttle changes. The predicted time remains as
+a backstop: cutoff no later than 5 s after it.
 
 **Plane steering.** PEG works in the plane of the target orbit. Each cycle, the flight software redefines that
 plane as "through the current position with the target inclination". The orbit's orientation around the Earth's axis
@@ -477,7 +569,25 @@ parameters, with no gain tables.
 
 The aerodynamic instability (3.5) acts as a disturbance that the TVC loop rejects.
 
-### 5.5 Parameters
+### 5.5 Throttle control
+
+One function serves stages 1 and 2. Each control cycle it takes the lowest of three throttle values and clips the
+result to `[thr_min, 1]` = [0.5, 1]:
+- **1**: full thrust;
+- **the acceleration cap**: `g_max · g0 · m / T_full`. The full-throttle thrust `T_full` is estimated as the sensed
+  thrust divided by the previous throttle command, so the engine's real (nonlinear) throttle response is followed
+  without a model;
+- **the max-q limiter** (stage 1 only): `1 − k · (q_pred − q_max) / q_max`, with `q_pred = q + q̇ · t_lead`. The
+  rate q̇ is a 0.5 s filtered difference. With k = 8 and t_lead = 3 s, the throttle comes down before q arrives
+  instead of after.
+
+  Being proportional, the limiter settles slightly above its set point: 30.4 kPa for a 30 kPa limit. A gain of 4
+  gave 30.9 kPa, and a 5 s lead 30.7 kPa.
+
+Stage 1's burnout detection ("thrust below 5 % of its peak") compares against the full-throttle peak, so a
+throttled engine isn't mistaken for an empty one.
+
+### 5.6 Parameters
 
 All are in `LvParams` (see `lv_gnc.h`). Override any of them from the command line with `--set name=value`.
 
@@ -498,6 +608,12 @@ All are in `LvParams` (see `lv_gnc.h`). Override any of them from the command li
 | `fn_max` | 0.3 | Maximum out-of-plane thrust share |
 | `kick_thrust`, `circ_tol` | 150 N, 0.1 m/s | Kick-stage thrust (for the timing); circularization cutoff |
 | `ve[3]`, `x_eng[2]` | Isp × g0; 18 m, 5.8 m | Exhaust velocities; gimbal positions |
+| `g_max` | 4.5 g | Acceleration cap, stages 1 and 2 (0 disables it) |
+| `q_max`, `q_lead`, `q_gain` | 30 kPa, 3 s, 8 | Max-q limiter: limit (0 disables it), prediction time, gain |
+| `thr_min` | 0.5 | Lowest throttle (ASSUMED) |
+| `prop_reserve` | 10 kg | Stage-2 propellant the guidance leaves unburnt |
+| `m2_ign`, `thrust2` | 2662 kg, 25.8 kN | Stage-2 ignition mass and vacuum thrust, for the blend's prediction |
+| `q_blend`, `aq_blend`, `blend_rate` | 1 kPa, 5 deg·kPa, 1°/s | Blend: start below this q; α·q limit; ramp rate (`q_blend = 0` disables it) |
 
 ---
 
@@ -507,7 +623,7 @@ File: `lv/fly.py` (with `lv/fsw.py` for the binding).
 
 **Loop.** JSBSim integrates at 120 Hz. Every second step (60 Hz) the harness does the following:
 1. builds the sensor structure from JSBSim's state (converting feet, pounds and slugs to SI, and NED angles to the
-   ECI attitude matrix);
+   ECI attitude matrix; the propellant gauge sums each stage's fuel and oxidizer tanks);
 2. calls `LV_Step`;
 3. applies the commands:
    - throttles;
@@ -539,8 +655,12 @@ Python, stops the run instead of silently corrupting data.
 | `tgo_s` | Time to go: PEG cutoff, kick ignition (during the coast), or burn end (during the kick burn) |
 | `vn_mps` | Out-of-plane inertial speed |
 | `perigee_km`, `apogee_km`, `sma_alt_km`, `incl_deg` | Osculating orbit (sphere formulas, altitudes above 6378.137 km) |
+| `throttle` | Throttle command of the burning stage-1 or stage-2 engine |
+| `blend`, `peg_limited` | 1 while stage 1 blends toward stage 2's command; 1 while PEG finds the target out of reach |
 
 - `summary.txt`: events, final orbit, propellant left, max q.
+- The printed report adds: peak acceleration, lowest throttle, the attitude error over the first 20 s of stage-2
+  guidance (the hand-over transient), and the propellant-limited warning when the flag is still set at cutoff.
 - `lv/plot.py <folder>` → `overview.png` (the figure at the top of this README).
 
 ---
@@ -549,22 +669,25 @@ Python, stops the run instead of silently corrupting data.
 
 ### 7.1 Timeline
 
-Defaults: 500 km, 97.4°, from Mahia. About 35 s of computing.
+Defaults: 500 km, 97.4°, from Mahia. About 40 s of computing (90 s with `--coast 5800`).
 
 | T+ (s) | Event | Altitude | Inertial speed | Notes |
 |---|---|---|---|---|
 | 0 | Ignition, release | 0 | 361 m/s | The pad's own speed from the Earth's rotation |
 | 8 | Pitch kick starts | 0.3 km | | |
 | 16 | Gravity turn | 0.7 km | 369 m/s | 83 m/s relative to the air |
-| 49 | Mach 1 | 6.6 km | | |
-| 62 | Max q, 35.6 kPa | 10.9 km | | Mach 1.5, α·q 19 deg·kPa at most |
-| 150 | Stage-1 cutoff | 82 km | 2.74 km/s | Pitch 29°, 99 km downrange, 5.6 g just before |
-| 151 / 153 | Stage-1 separation / stage-2 ignition | 86 km | | |
-| 172 | Fairing jettison | 110 km | | |
-| 428 | Stage-2 cutoff | 213 km geodetic (200 km radius) | 7.87 km/s | Transfer orbit 200 x 487 km (aimed low for J2), 36 kg propellant left, 1270 km downrange |
-| 429 | Kick-stage separation, coast | | | 44 min |
-| 3073–3200 | Kick burn, 127 s | ≈513 km geodetic | 7.52 → 7.61 km/s | 6 kg of 20 kg propellant used |
-| 3200 | Orbit | | | **497.8 x 503.0 km, 97.394°** |
+| 45–64 | Max-q throttle bucket | 5.5–11.5 km | | Down to 86 % throttle at T+54 s |
+| 60 | Max q, 30.4 kPa | 10.0 km | | α·q 17 deg·kPa at most (35.6 kPa at T+62 s without the limiter) |
+| 135 | Blend toward stage 2 begins | 57 km | 2.00 km/s | q = 1 kPa |
+| 138–154 | Acceleration cap, 4.5 g | 60–77 km | | Throttle from 100 % down to 80 % |
+| 154 | Stage-1 cutoff | 77 km | 2.75 km/s | Pitch 19°, 106 km downrange |
+| 155 / 157 | Stage-1 separation / stage-2 ignition | 81 km | | Within 1° of the first PEG command |
+| 184 | Fairing jettison | 110 km | | |
+| 422–432 | Acceleration cap, 4.5 g | | | Throttle down to 87 % |
+| 432 | Stage-2 cutoff | 213 km geodetic (200 km radius) | 7.86 km/s | Transfer orbit 200 x 487 km (aimed low for J2), 45.5 kg propellant left, 1294 km downrange |
+| 433 | Kick-stage separation, coast | | | 44 min |
+| 3076–3202 | Kick burn, 126 s | ≈513 km geodetic | 7.52 → 7.61 km/s | 6 kg of 20 kg propellant used |
+| 3202 | Orbit | | | **497.9 x 503.1 km, 97.393°** |
 
 The geodetic altitude in the plot (≈213 km at stage-2 cutoff) is higher than the orbit altitude (200 km). At about
 50°S the ellipsoid surface lies ~13 km closer to the Earth's centre than the equatorial radius used for orbit
@@ -572,19 +695,18 @@ altitudes.
 
 ### 7.2 Accuracy
 
-- **Inclination:** 97.394° against 97.40° (0.006°).
-- **Orbit shape:** right after the burn the osculating orbit is 497.8 x 503.0 km (eccentricity 0.0004).
-- **Over the following orbit** (`--coast 5800`): the altitude (radius − 6378 km) ranges 502.7–517.8 km, and the
-  osculating semi-major axis 495.5–514.4 km, **mean 504.9 km**.
+- **Inclination:** 97.393° against 97.40° (0.007°).
+- **Orbit shape:** right after the burn the osculating orbit is 497.9 x 503.1 km (eccentricity 0.0004).
+- **Over the following orbit** (`--coast 5800`): the altitude (radius − 6378 km) ranges 502.7–518.0 km, and the
+  osculating semi-major axis 495.6–514.5 km, **mean 505.0 km**.
   - The ripple is J2 acting on a circular polar orbit, not eccentricity left by the guidance.
   - The ~5 km offset of the mean comes from circularizing the osculating orbit. Targeting mean elements would remove
     it.
 - **Control:**
-  - gimbal under 0.8° throughout;
-  - attitude error under 1° in steady flight;
-  - a 23° step at PEG start: the first PEG solution wants a much flatter attitude than the gravity turn left. The
-    vehicle slews over in ~5 s at 5°/s;
-  - a 4.6° step at kick ignition.
+  - gimbal under 0.35° throughout (0.75° in step 3, mostly the PEG-start slew);
+  - attitude error under 1° in steady flight, 1.7° at most during the blend;
+  - stage 2 starts within 1° of its command (step 3: a 23° step, flown over ~5 s at 5°/s);
+  - a 4.6° step at kick ignition (unchanged: the coast's pre-alignment, 5.2).
 
 ### 7.3 Earlier results that shaped the design
 
@@ -595,6 +717,42 @@ altitudes.
 | 250 km circular, no kick stage | 248.6 x 250.7 km, 97.394°, 7 kg left (payload 250 kg) | First closed-loop orbit |
 | Kick stage without the J2 correction | Circular at 518 km | J2 shifts the apogee by ~18 km over the coast. Hence the on-board prediction |
 | 250 km, no kick stage, current vehicle (`--peri 0`) | 249.3 x 251.1 km, 42 kg left | Still works; more margin, as the payload is lighter |
+
+### 7.4 Step 4: what each change did
+
+Each run is the reference mission with one feature or a combination switched on (`--set`). "Propellant left" is
+stage 2's at separation: the performance margin.
+
+| Run | Max q | Peak acceleration | Attitude error at stage-2 start | Stage-2 propellant left | Final orbit |
+|---|---|---|---|---|---|
+| Step 3 behaviour (`g_max=0 q_max=0 q_blend=0`) | 35.6 kPa | 5.64 g | 23.2° | 35.9 kg | 499.9 x 502.9 km |
+| Acceleration cap only | 35.6 kPa | 4.50 g | 22.2° | 35.9 kg | 500.2 x 503.1 km |
+| Max-q limiter only | 30.9 kPa | 5.64 g | 7.7° | 45.7 kg | 500.2 x 503.2 km |
+| Blend only | 35.6 kPa | 5.64 g | 0.3° | 40.5 kg | 498.6 x 501.5 km |
+| **All (defaults)** | **30.4 kPa** | **4.50 g** | **1.0°** | **45.5 kg** | **497.9 x 503.1 km** |
+
+The max-q and blend runs above used the earlier limiter gain of 4 and no blend ramp. The defaults row is the final
+setting.
+
+Reading the table:
+- **The acceleration cap costs nothing measurable here.** The cap engages only in the last ~15 s of each stage, where
+  the vehicle is fast and nearly horizontal, so the extra burn time costs little against gravity.
+- **The max-q limiter leaves 10 kg *more* propellant.** As explained in 3.10, it makes the gravity turn flatter.
+  That is also why stage 2's first command is closer to the stage-1 attitude (7.7° instead of 23°).
+- **The blend saves about 5 kg** and removes the hand-over transient. A slew at ignition spends thrust in directions
+  that don't help.
+- The final orbits differ by 1–2 km. That is the scatter of the kick-stage circularization (osculating elements
+  plus J2), not the ascent.
+
+**An impossible target** (`--alt 500 --peri 0`: stage 2 straight to 500 km circular without the kick stage):
+
+| | Step 3 | Step 4 |
+|---|---|---|
+| Stage-2 guidance | Burn-time estimate collapses; attitude errors over 100°; the vehicle pitches tens of degrees off the flight path | Flag raised from the first cycle; nominal-shaped steering; attitude under 6.5° |
+| Cutoff | Erratic | At the 10 kg reserve |
+| Result | Suborbital | Suborbital (605 km apogee): the honest answer, flown sanely |
+
+The same check on a feasible direct insertion (`--alt 250 --peri 0`) gives 247.7 x 250.3 km with 42 kg left.
 
 ---
 
@@ -610,9 +768,22 @@ altitudes.
 - **Inclination 97.07° instead of 97.40°.** The target plane had been fixed through the pad at T+0. The Earth's
   rotation carries the vehicle sideways out of that plane, so cancelling the velocity alone is not enough.
   Redefining the plane every cycle through the current position fixed it.
-- **PEG diverges when the target is impossible.** When stage 2 lacked the energy, PEG asked for more burn time than
-  the propellant allowed. Its solution then went wild (attitude errors over 100°). Real implementations guard
-  against this (section 9).
+- **PEG diverges when the target is impossible** (step 3). When stage 2 lacked the energy, PEG asked for more burn
+  time than the propellant allowed, and its solution went wild (attitude errors over 100°). Step 4 added the guard
+  (5.3). Building it taught three more lessons:
+  - **Don't clamp the burn time.** The first guard limited the burn time to the propellant and still demanded the
+    target radius and zero vertical speed. In that shorter time, the only way to meet them is to point the thrust
+    far from the flight path: 40° below it. Steering with the time the target needs, and simply stopping at the
+    reserve, flies a sensible trajectory that ends short on speed.
+  - **A fixed-point iteration can look right and still be wrong.** The first two-phase time-to-go update was a
+    plain fixed-point iteration. It converged on the reference mission, where the cap engages only in the last
+    15 s. It diverged on a steeper direct insertion (65 s predicted to go for a 280 s burn). Solving the same
+    equation by Newton's method fixed it.
+  - **Sentinel values meet new code paths.** Stage 2 starts with "last update at t = −10⁹ s" to force an immediate
+    re-plan. Once the blend handed over a valid solution, the freeze test ("don't re-plan with less than 8 s to go")
+    read that sentinel as "past the freeze". PEG then never re-planned and flew `A + B·(t + 10⁹)`, i.e. saturated
+    steering, into the ground. The fix was one condition. It was found by switching features on one at a time:
+    only the blend broke the mission.
 - **J2 matters for a coast of half an orbit** (section 3.8).
 
 ---
@@ -621,10 +792,11 @@ altitudes.
 
 | Area | Status | Next |
 |---|---|---|
-| Navigation | Truth from the simulator | IMU model (gyro and accelerometer errors), navigation filter, GNSS |
-| Throttling | None: 5.6 g (stage 1), 5.3 g (stage 2) | Acceleration limit, max-q throttle bucket |
-| Robustness | PEG diverges on infeasible targets | Burn-time guard, graceful degradation |
-| Transients | 23° step at PEG start | Pre-point on the first PEG solution during staging |
+| Navigation | Truth from the simulator | IMU model (gyro and accelerometer errors), strapdown navigation, stellar-inertial updates (star tracker) and/or GNSS |
+| Throttling | Done (step 4): 4.5 g cap, 30 kPa max-q limiter | Throttle response lag and dispersion; deep-throttle limit from real data |
+| Robustness | Done (step 4): propellant guard, graceful under-performance | Choose what to sacrifice when short (e.g. keep perigee, give up apogee), abort modes |
+| Transients | Done (step 4): blend gives < 1° at stage-2 start | Predict the state at stage-1 burnout for the blend (removes the ±6° swing) |
+| Sensors | Mass, thrust and propellant are truth | Estimate mass from thrust and acceleration; gauge errors |
 | Environment | No wind, no gusts | Wind profiles, gust response, α·q margins |
 | Structure | Rigid vehicle, no propellant slosh | Bending modes and slosh: the classic TVC design problems |
 | Targeting | Osculating circularization (≈5 km mean offset) | Mean-element targeting |
