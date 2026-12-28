@@ -2,6 +2,8 @@
 #include <math.h>
 #include <string.h>
 #include "lv_gnc.h"
+#include "lv_nav.h"
+#include "lv_sp.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -35,6 +37,12 @@ typedef struct {
 	double t_prev, q_prev, qdot;
 	int peg_limited, blend;
 	double t_blend;          /* blend start */
+	LvNav nav;
+	int s2_ok;               /* stage-2 thrust confirmed */
+	double a_filt, t_a;      /* filtered acceleration for PEG */
+	double t_s2ok;
+	double W[9];             /* J2000 -> launch inertial frame */
+	int imu_bad;             /* IMU messages rejected */
 } LvState;
 
 int LV_ParamsSize(void) { return (int)sizeof(LvParams); }
@@ -127,6 +135,37 @@ void LV_DefaultParams(LvParams *p)
 	p->q_blend = 1000.0;
 	p->aq_blend = 5.0;
 	p->blend_rate = 1.0;
+	/* navigation: truth by default; the harness sets the IMU profile (--nav, --imu) */
+	p->nav_mode = 0;
+	p->nav_sig_r0 = 5.0;
+	p->nav_sig_v0 = 0.01;
+	p->nav_sig_tilt0 = 30e-6;
+	p->nav_sig_az0 = 0.9e-3;
+	p->nav_sig_bg0 = 0.01 * DEG / 3600.0;
+	p->nav_sig_ba0 = 30e-6 * G0;
+	p->nav_arw = 0.003 * DEG / 60.0;
+	p->nav_vrw = 0.01 / 60.0;
+	p->nav_bg_rw = 1e-9;
+	p->nav_ba_rw = 1e-7;
+	p->st_sig_cross = 5.0 / 3600.0 * DEG;
+	p->st_sig_bore = 35.0 / 3600.0 * DEG;
+	p->st_period = 0.2;
+	p->st_gate = 25.0;
+	p->nav_sig_mis = 20.0 / 3600.0 * DEG;   /* per radian of rotation */
+	p->st_sig_mount = 20.0 / 3600.0 * DEG;
+	p->st_rej_max = 25;
+	p->nav_coast = 1;
+	/* mounting: IMU upside down on its shelf (case y, z = body -y, -z); tracker looking along body -z, the zenith side
+	 * of the vehicle in the coast (body z points down, at the Earth, with the roll law of 5.4) */
+	{
+		double Cbc[9] = {1, 0, 0, 0, -1, 0, 0, 0, -1}, Cbt[9] = {1, 0, 0, 0, -1, 0, 0, 0, -1};
+		memcpy(p->C_bc, Cbc, sizeof(Cbc));
+		memcpy(p->C_bt, Cbt, sizeof(Cbt));
+	}
+	p->imu_lsb_th = 1.0 / 3600.0 * DEG;     /* 1 arcsec per pulse (ring-laser gyro class) */
+	p->imu_lsb_dv = 0.5e-3;                 /* 0.5 mm/s per pulse */
+	p->jd0 = 2461485.416667;                /* 2027-03-20 22:00 UTC */
+	p->nav_nutation = 1;
 }
 
 /* inertial launch azimuth for the inclination at the latitude of r, the horizontal direction u along it and the
@@ -145,6 +184,18 @@ static double plane_through(const double *r, double incl, int southward, double 
 	cross(r_hat, u, n);
 	unit(n, n);
 	return az;
+}
+
+static void nav_params(const LvParams *p, LvNavParams *np)
+{
+	np->sig_r0 = p->nav_sig_r0; np->sig_v0 = p->nav_sig_v0;
+	np->sig_tilt0 = p->nav_sig_tilt0; np->sig_az0 = p->nav_sig_az0;
+	np->sig_bg0 = p->nav_sig_bg0; np->sig_ba0 = p->nav_sig_ba0;
+	np->arw = p->nav_arw; np->vrw = p->nav_vrw; np->bg_rw = p->nav_bg_rw; np->ba_rw = p->nav_ba_rw;
+	np->st_sig_cross = p->st_sig_cross; np->st_sig_bore = p->st_sig_bore;
+	np->st_period = p->st_period; np->st_gate = p->st_gate;
+	np->sig_mis = p->nav_sig_mis; np->st_sig_mount = p->st_sig_mount; np->st_rej_max = p->st_rej_max;
+	np->mu = p->mu; np->re = p->re; np->omega_e = p->omega_e;
 }
 
 void LV_Init(void *state, const LvParams *p, const LvSensors *s)
@@ -181,6 +232,12 @@ void LV_Init(void *state, const LvParams *p, const LvSensors *s)
 	memcpy(st->hold, r_hat, sizeof(r_hat));
 	st->thr_last[0] = st->thr_last[1] = 1.0;
 	st->t_prev = s->t;
+	if (p->nav_mode) {
+		LvNavParams np;
+		nav_params(p, &np);
+		NAV_Init(&st->nav, &np, s->t, s->r, s->v, s->Cbi_align);
+		SP_FrameJ2000(p->jd0, p->nav_nutation, st->W);
+	}
 }
 
 /* gravity with J2 (the Earth's axis is the inertial z axis) */
@@ -330,7 +387,9 @@ static void peg_steer(LvState *st, const LvParams *p, const LvSensors *s, double
 	unit(s->r, r_hat);
 	r = norm(s->r);
 	vr = dot(s->v, r_hat);
-	if (s->t - st->t_upd >= p->peg_cycle && (!st->peg_ok || st->t_upd < -1e8 || st->T - (s->t - st->t_upd) > p->peg_freeze)) {
+	/* re-plan every peg_cycle; every 0.1 s during the first 2 s of stage-2 guidance, while the acceleration settles */
+	double cyc = (st->s2_ok && s->t - st->t_s2ok < 2.0) ? 0.1 : p->peg_cycle;
+	if (s->t - st->t_upd >= cyc && (!st->peg_ok || st->t_upd < -1e8 || st->T - (s->t - st->t_upd) > p->peg_freeze)) {
 		plane_through(s->r, p->target_incl * DEG, p->southward, u, st->n);
 		comb(st->roll_sign, st->n, 0.0, st->n, st->nroll);
 		cross(st->n, r_hat, h_hat);
@@ -448,9 +507,66 @@ static void attitude(LvState *st, const LvParams *p, const LvSensors *s, LvComma
 	c->rcs[0] = clamp(s->inertia[0] * (p->wn_roll * p->wn_roll * roll_e - 2.0 * 0.8 * p->wn_roll * s->w[0]), -p->rcs_max, p->rcs_max);
 }
 
+static void gnc_step(LvState *st, const LvParams *p, const LvSensors *s, LvCommands *c);
+
+/* the navigated sensors: the estimate replaces the truth guidance and control would otherwise read */
+static void navigated(const LvState *st, const LvParams *p, const LvSensors *s, LvSensors *o)
+{
+	const LvNav *n = &st->nav;
+	double vrel[3], rn, sl, rl;
+	*o = *s;
+	memcpy(o->r, n->r, sizeof(o->r));
+	memcpy(o->v, n->v, sizeof(o->v));
+	NAV_Cbi(n, o->Cbi);
+	memcpy(o->w, n->w, sizeof(o->w));
+	memcpy(o->fb, n->f, sizeof(o->fb));
+	vrel[0] = n->v[0] + p->omega_e * n->r[1];          /* v - omega_e x r: air-relative, no wind */
+	vrel[1] = n->v[1] - p->omega_e * n->r[0];
+	vrel[2] = n->v[2];
+	to_body(o->Cbi, vrel, o->vab);
+	rn = norm(n->r);
+	sl = n->r[2] / rn;                                 /* altitude over the ellipsoid (geocentric approximation) */
+	rl = p->re * (1.0 - 0.0033528107 * sl * sl);
+	o->alt = rn - rl;
+}
+
 void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 {
 	LvState *st = (LvState *)state;
+	if (p->nav_mode) {
+		LvNavParams np;
+		LvNavIn in;
+		LvSensors sn;
+		nav_params(p, &np);
+		in.t = s->t;
+		/* sensor processing: IMU counts -> body increments; tracker J2000 quaternion -> body attitude */
+		if (!SP_Imu(s->imu_cnt_th, s->imu_cnt_dv, s->imu_status, p->imu_lsb_th, p->imu_lsb_dv, p->C_bc, in.dtheta, in.dvel)) {
+			memset(in.dtheta, 0, sizeof(in.dtheta));   /* no single-IMU fallback: coast on the last rates (FDIR later) */
+			memset(in.dvel, 0, sizeof(in.dvel));
+			st->imu_bad++;
+		}
+		in.st_valid = s->st_new && SP_Star(s->st_q, s->st_status, st->W, p->C_bt, in.st_C);
+		in.st_t = s->st_t;
+		in.coast = p->nav_coast && (st->mode == LV_COAST || st->mode == LV_ORBIT);
+		in.st_bs[0] = p->C_bt[2]; in.st_bs[1] = p->C_bt[5]; in.st_bs[2] = p->C_bt[8];   /* tracker z in body */
+		NAV_Step(&st->nav, &np, &in, p->nav_mode == 2);
+		navigated(st, p, s, &sn);
+		gnc_step(st, p, &sn, c);
+		memcpy(c->nav_r, st->nav.r, sizeof(c->nav_r));
+		memcpy(c->nav_v, st->nav.v, sizeof(c->nav_v));
+		NAV_Cbi(&st->nav, c->nav_Cbi);
+		memcpy(c->nav_bg, st->nav.bg, sizeof(c->nav_bg));
+		memcpy(c->nav_ba, st->nav.ba, sizeof(c->nav_ba));
+		NAV_Sigmas(&st->nav, c->nav_sig);
+		c->nav_fixes = st->nav.n_fix;
+		c->nav_rej = st->nav.n_rej;
+		c->nav_reacq = st->nav.n_reacq;
+	} else
+		gnc_step(st, p, s, c);
+}
+
+static void gnc_step(LvState *st, const LvParams *p, const LvSensors *s, LvCommands *c)
+{
 	double r_hat[3], h_hat[3], r, a, k, vair[3], d[3], hv[3], vg[3], v2, sma, ev[3], e, cE, sE, M, ra, dv, tb;
 	int eng, i;
 	unit(s->r, r_hat);
@@ -536,14 +652,24 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 			c->throttle[1] = 1.0;
 			st->mode = LV_PEG;
 			st->peg_ok = st->blend;            /* the blend's solution seeds the first iteration */
+			st->a_filt = 0.0;
+			st->t_a = s->t;
 			st->t_upd = -1e9;
 		}
 		break;
 	case LV_PEG:
-		a = norm(s->fb);
-		if (a < 0.5)                           /* engine still building up thrust: hold */
-			a = s->thrust[1] / s->mass;
-		if (a > 0.5) {
+		/* PEG plans with a filtered acceleration (0.1 s): a single frame of accelerometer data can carry a transient
+		 * (an ignition step, vibration) that a one-second plan would otherwise keep */
+		st->a_filt += (norm(s->fb) - st->a_filt) * fmin(1.0, (s->t - st->t_a) / 0.1);
+		st->t_a = s->t;
+		a = st->a_filt;
+		/* "thrust OK": closed-loop guidance engages once that acceleration has settled at 95 % of the expected stage-2
+		 * value (or 3 s after ignition); until then the attitude is held */
+		if (!st->s2_ok && (a > 0.95 * p->thrust2 / s->mass || s->t - st->t_meco - p->ign_delay > 3.0)) {
+			st->s2_ok = 1;
+			st->t_s2ok = s->t;
+		}
+		if (st->s2_ok && a > 0.5) {
 			double a_full = a / (st->thr_last[1] > 0.05 ? st->thr_last[1] : 1.0);
 			peg_steer(st, p, s, a_full, a, dv_left(p, s->mass, s->prop[1]), 1, c, c->dcmd);
 			memcpy(st->hold, c->dcmd, sizeof(st->hold));

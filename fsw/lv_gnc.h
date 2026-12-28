@@ -15,6 +15,9 @@
  * -> ORBIT. Without one PEG goes straight to the circular orbit -> ORBIT.
  * Attitude: thrust-vector control on stages 1 and 2 (engine pitch and yaw angles); reaction jets for roll always and
  * for pitch and yaw when no gimballed engine is burning (coasts, the fixed kick-stage engine).
+ * Navigation (nav_mode): truth, or strapdown inertial from the IMU, optionally with star-tracker updates (lv_nav.h),
+ * after sensor processing of the raw device messages (lv_sp.h); guidance and control then run on the estimate (attitude, rates, position, velocity, specific force,
+ * air-relative velocity assuming no wind, altitude). Dynamic pressure, mass, thrust and propellant stay truth.
  * Throttle (stages 1 and 2): an acceleration cap (g_max) and, on stage 1, a dynamic-pressure limiter on the predicted
  * q (q_max); PEG knows the cap (full thrust, then constant acceleration). PEG's burn time is limited to the
  * propellant above a reserve (prop sensor); cutoff on the target orbital energy. Late in stage 1, below q_blend,
@@ -41,6 +44,15 @@ typedef struct {
 	double thrust[3];    /* engine thrust [N]: stage 1, stage 2, kick stage (truth for now) */
 	double lat0;         /* launch site geocentric latitude [rad] (used by LV_Init) */
 	double prop[3];      /* usable propellant left per stage [kg] (tank gauging) */
+	/* raw device messages for the navigation (nav_mode > 0), as the units deliver them */
+	int imu_cnt_th[3];           /* IMU: angle pulses this frame, case axes (x lsb_th) */
+	int imu_cnt_dv[3];           /* IMU: velocity pulses this frame, case axes (x lsb_dv) */
+	int imu_status;              /* IMU: bit 0 = data valid */
+	double Cbi_align[9];         /* attitude from the pad alignment (used by LV_Init) */
+	int st_new;                  /* star tracker: a message arrived this frame */
+	int st_status;               /* ... 0 = attitude valid; 1 no stars (fairing on), 2 Sun, 3 Earth, 4 rate too high */
+	double st_t;                 /* ... time tag of the exposure [s] */
+	double st_q[4];              /* ... tracker frame -> J2000 quaternion, scalar first */
 } LvSensors;
 
 typedef struct {
@@ -59,6 +71,11 @@ typedef struct {
 	double vn;               /* out-of-plane inertial velocity [m/s] */
 	int peg_limited;         /* PEG's burn time limited by the propellant: the target is out of reach */
 	int blend;               /* stage-1 attitude blending towards the stage-2 command */
+	/* navigation telemetry (nav_mode > 0) */
+	double nav_r[3], nav_v[3], nav_Cbi[9], nav_bg[3], nav_ba[3];
+	double nav_sig[3];       /* filter 1-sigma: position [m], velocity [m/s], attitude [rad] (RSS of the 3 axes) */
+	int nav_fixes, nav_rej;  /* star fixes used, rejected */
+	int nav_reacq;           /* attitude re-acquisitions after consecutive rejections */
 } LvCommands;
 
 typedef struct {
@@ -98,6 +115,20 @@ typedef struct {
 	double q_blend;          /* start blending towards the stage-2 command below this q [Pa] (0: no blend) */
 	double aq_blend;         /* angle-of-attack limit while blending, as alpha * q [deg kPa] */
 	double blend_rate;       /* ... and growing from zero at this rate [deg/s] */
+	/* navigation (lv_nav.h) */
+	int nav_mode;            /* 0: truth; 1: inertial only; 2: stellar-inertial (star-tracker updates) */
+	/* mission data load: unit mountings, scale factors, launch epoch */
+	double C_bc[9];          /* IMU case -> body, nominal (row-major) */
+	double C_bt[9];          /* star tracker frame -> body, nominal; the boresight is the tracker's z axis */
+	double imu_lsb_th, imu_lsb_dv;   /* IMU pulse weights [rad, m/s] */
+	double jd0;              /* Julian date (UTC) of T0: fixes J2000 -> the launch inertial frame */
+	int nav_nutation;        /* include the main nutation term in that conversion */
+	double nav_sig_r0, nav_sig_v0, nav_sig_tilt0, nav_sig_az0, nav_sig_bg0, nav_sig_ba0;
+	double nav_arw, nav_vrw, nav_bg_rw, nav_ba_rw;
+	double st_sig_cross, st_sig_bore, st_period, st_gate;
+	double nav_sig_mis, st_sig_mount;
+	int st_rej_max;
+	int nav_coast;           /* ignore the accelerometers in the unpowered coast (COAST, ORBIT) */
 } LvParams;
 
 int LV_ParamsSize(void);

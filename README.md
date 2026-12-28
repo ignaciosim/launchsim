@@ -19,6 +19,7 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 2 | Electron-class two-stage launcher, our own vehicle model and flight software, closed loop to a 250 km orbit | 249 x 251 km, inclination 97.39 deg |
 | 3 | Kick stage added: 500 km sun-synchronous orbit | 498 x 503 km, inclination 97.39 deg (target 500 km, 97.40 deg) |
 | 4 | Hardening: throttling (4.5 g cap, 30 kPa max-q limiter), propellant guard in the stage-2 guidance, smooth stage-1 → stage-2 hand-over | Same orbit (498 x 503 km); max q 35.6 → 30.4 kPa, peak 5.6 → 4.5 g, attitude step at stage-2 start 23° → 1°, and an impossible target now fails gracefully |
+| 5 | Avionics: IMU and star tracker modelled as real units (raw messages, mountings, time tags, status), sensor processing, strapdown navigation with a 15-state stellar-inertial Kalman filter; guidance flies on the estimate | Inclination error 0.004° mean (navigation-grade IMU + star tracker) against 0.019° with the IMU alone (5 draws each) |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
@@ -45,11 +46,12 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
 3. [Rocket primer: the ideas behind every piece](#3-rocket-primer-the-ideas-behind-every-piece)
 4. [The vehicle model](#4-the-vehicle-model)
 5. [The flight software](#5-the-flight-software)
-6. [The simulation harness](#6-the-simulation-harness)
-7. [Results of the reference mission](#7-results-of-the-reference-mission)
-8. [Things that went wrong along the way (and what they teach)](#8-things-that-went-wrong-along-the-way-and-what-they-teach)
-9. [Known limits and next steps](#9-known-limits-and-next-steps)
-10. [Step 1: the J246 example](#10-step-1-the-j246-example)
+6. [Avionics: sensors, sensor processing and navigation](#6-avionics-sensors-sensor-processing-and-navigation)
+7. [The simulation harness](#7-the-simulation-harness)
+8. [Results of the reference mission](#8-results-of-the-reference-mission)
+9. [Things that went wrong along the way (and what they teach)](#9-things-that-went-wrong-along-the-way-and-what-they-teach)
+10. [Known limits and next steps](#10-known-limits-and-next-steps)
+11. [Step 1: the J246 example](#11-step-1-the-j246-example)
 
 ---
 
@@ -73,13 +75,13 @@ the data ship next to the Python module.
 
 The flight prints a short report:
 
-    events: PAD T+0.0, VERTICAL T+0.0, KICK T+8.0, GRAVITY_TURN T+16.3, STAGING T+153.6, PEG T+156.6, SEP2 T+431.6, COAST T+432.6, CIRC T+3076.0, ORBIT T+3202.4
-    max q 30.4 kPa at T+60 s; max alpha*q 17.1 deg*kPa; max gimbal 0.33 deg; max attitude error (guided phases) 10.76 deg
-    max acceleration 4.50 g at T+421 s; lowest throttle 0.80 at T+154 s; attitude error in the first 20 s of stage-2 guidance 0.98 deg
+    events: PAD T+0.0, VERTICAL T+0.0, KICK T+8.0, GRAVITY_TURN T+16.3, STAGING T+153.6, PEG T+156.6, SEP2 T+431.6, COAST T+432.6, CIRC T+3076.1, ORBIT T+3202.5
+    max q 30.4 kPa at T+60 s; max alpha*q 17.1 deg*kPa; max gimbal 0.36 deg; max attitude error (guided phases) 10.78 deg
+    max acceleration 4.50 g at T+421 s; lowest throttle 0.80 at T+154 s; attitude error in the first 20 s of stage-2 guidance 1.90 deg (T+157.0 s)
     stage-2 cutoff: transfer orbit 200.0 x 487.3 km, inclination 97.392 deg
-    final: perigee 497.9 km, apogee 503.1 km, inclination 97.393 deg (target 500 km circular, 97.40 deg); propellant left: stage 2 45.5 kg (at separation), kick stage 13.96 kg
+    final: perigee 500.0 km, apogee 502.9 km, inclination 97.393 deg (target 500 km circular, 97.40 deg); propellant left: stage 2 45.5 kg (at separation), kick stage 13.96 kg
 
-The "max attitude error" of 10.8° is the last fraction of a second of the kick-stage burn, where the direction of the
+The "max attitude error" of about 10.8° is the last fraction of a second of the kick-stage burn, where the direction of the
 remaining velocity to gain becomes noisy (5.3); in steady flight the error stays under 2°. If stage 2 cannot reach
 its target, the third line ends with `PEG WAS PROPELLANT-LIMITED (target out of reach)`.
 
@@ -90,6 +92,7 @@ its target, the third line ends with `PEG WAS PROPELLANT-LIMITED (target out of 
     PYTHONPATH=.pylib python3 lv/fly.py --alt 450 --incl 45 --set kick_deg=5 wn=3 --out results/x
     PYTHONPATH=.pylib python3 lv/fly.py --set g_max=0 q_max=0 q_blend=0 --out results/step3   # step 3 behaviour: no throttling, no blend
     PYTHONPATH=.pylib python3 lv/fly.py --alt 500 --peri 0 --out results/short   # an impossible target: watch the guard
+    PYTHONPATH=.pylib python3 lv/fly.py --nav stellar                  # fly on IMU + star tracker instead of truth (chapter 6)
     python3 lv/plot.py results/x
 
 | Option | Default | Meaning |
@@ -113,10 +116,12 @@ and it stops with an error if the library's data structures no longer match the 
 |---|---|
 | `aircraft/electron/electron.xml` | The vehicle for JSBSim: masses, tanks, engines, aerodynamics, pad contacts, reaction jets |
 | `engine/*.xml` | Engine and nozzle definitions: the stage-1 cluster, the stage-2 vacuum engine, the kick-stage engine |
-| `fsw/lv_gnc.h`, `fsw/lv_gnc.c` | The flight software (C99): sequencing, guidance, attitude control |
+| `fsw/lv_gnc.h`, `fsw/lv_gnc.c` | The flight software (C99): sequencing, guidance, attitude control, throttle; the top-level `LV_Step` |
+| `fsw/lv_sp.h`, `fsw/lv_sp.c` | Sensor processing: raw IMU and star-tracker messages into navigation inputs; J2000 → launch frame (chapter 6) |
+| `fsw/lv_nav.h`, `fsw/lv_nav.c` | Navigation: strapdown inertial navigation and the 15-state Kalman filter with star-tracker updates (chapter 6) |
 | `build.sh` | Compiles the flight software into a shared library with strict warnings-as-errors flags |
 | `lv/fsw.py` | Python binding of the library (ctypes): the C structures mirrored in Python |
-| `lv/fly.py` | The simulation harness. It runs JSBSim, feeds the flight software and applies its commands, then records and reports |
+| `lv/fly.py` | The simulation harness. It runs JSBSim, models the avionics units (IMU, star tracker), feeds the flight software and applies its commands, then records and reports |
 | `lv/plot.py` | The overview plot |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
 | `docs/` | Images used by this README |
@@ -204,7 +209,7 @@ This is why the ascent through the atmosphere uses a **gravity turn**:
 Gravity then bends the trajectory over naturally: the velocity vector droops, and the vehicle follows it. There is no
 side load, and the tilt-over comes "for free".
 
-The kick angle is the one knob that sets how fast the trajectory flattens. A sweep (section 7.3) showed:
+The kick angle is the one knob that sets how fast the trajectory flattens. A sweep (section 8.3) showed:
 - 2.5° is too steep: stage 1 burns out at 98 km going up at 44°;
 - 4° gives a good balance;
 - larger kicks raise max q and α·q.
@@ -311,7 +316,7 @@ combustion becomes unstable. We ASSUME 50 % for our engines (`thr_min`); the rea
 Payloads, and the structure carrying them, are specified for a maximum g. The cure is to throttle down so that
 thrust ÷ mass stays at the cap (4.5 g here). It costs a little performance: the burn lasts longer, and every second
 of burning while climbing is spent partly holding the vehicle up against gravity ("gravity loss"). In our mission
-the cost was too small to measure (7.3).
+the cost was too small to measure (8.4).
 
 **Max-q throttling (the "throttle bucket").** Through the densest air, many launchers throttle down for a few
 seconds so that dynamic pressure, and with it the side load α·q, stays under the structure's limit. Ours does it in
@@ -319,7 +324,7 @@ closed loop: it predicts q a few seconds ahead from its rate of change and throt
 prediction exceeds 30 kPa. The bucket lasts from T+45 s to T+64 s and goes down to 86 % throttle.
 
 This has a side effect worth understanding. A slower vehicle in the gravity turn is bent over sooner by gravity, so
-the whole trajectory ends up flatter, which is better for orbit energy (the kick-angle sweep in 7.3 showed the same
+the whole trajectory ends up flatter, which is better for orbit energy (the kick-angle sweep in 8.3 showed the same
 thing). In our case this left 10 kg more stage-2 propellant. It is not free performance from throttling: flattening
 the trajectory with a bigger kick would raise max q, and the limiter gets the flatter path while keeping the load
 capped.
@@ -510,7 +515,7 @@ that:
 
 The alternative is to clamp the burn time to the propellant and still demand the target radius and zero vertical
 speed in that shorter time. It was tried first, and it fails badly: it pitches the vehicle 40° below the flight
-path (section 8).
+path (section 9).
 
 **Energy cutoff.** Stage 2 cuts off when the specific orbital energy `v²/2 − μ/r` reaches the target orbit's (the
 transfer orbit's, with a kick stage), anticipating half a control cycle. Energy only grows while the engine pushes
@@ -617,13 +622,238 @@ All are in `LvParams` (see `lv_gnc.h`). Override any of them from the command li
 
 ---
 
-## 6. The simulation harness
+## 6. Avionics: sensors, sensor processing and navigation
+
+Up to step 4, the flight software read the simulator's true position, velocity and attitude. A real launcher has
+no such thing. It knows where it is only through its sensors, and everything it does (guidance, control,
+sequencing) runs on an *estimate*. Step 5 replaces truth with a realistic avionics chain. The aim is a didactic
+sandbox: each unit behaves as a real one does, and the flight software does what real flight software must do with
+it.
+
+### 6.1 Inertial navigation in one page
+
+An **inertial measurement unit (IMU)** has three gyros and three accelerometers, fixed to the vehicle
+("strapdown").
+- **Gyros** measure the rotation rate relative to inertial space. Integrating them keeps track of attitude.
+- **Accelerometers** measure **specific force**: everything that pushes on the vehicle (thrust, drag, the pad's
+  reaction), but *not* gravity. An accelerometer in free fall reads zero; one standing on the pad reads +1 g
+  upward. So the navigation adds gravity from a model, then integrates twice: specific force + gravity →
+  velocity → position.
+
+Each step amplifies the sensors' errors:
+- A **gyro bias** of 0.01°/h (navigation grade) tilts the computed attitude by 0.003° in 20 minutes.
+- An **accelerometer bias** of 30 µg (about 0.0003 m/s²) is 0.8 m/s of velocity error after 45 minutes.
+- An **attitude error** φ turns into a velocity error while thrusting, at the rate `f × φ`. At 4 g, 0.01° of
+  misalignment is 0.007 m/s² of acceleration pushed in the wrong direction.
+
+**Alignment on the pad.** Before lift-off the navigation needs an initial attitude.
+- *Tilt* comes from the accelerometers, which see gravity's direction (to about bias ÷ g, 30 µrad).
+- *Azimuth* (which way is north) comes from **gyrocompassing**: the gyros sense the Earth's rotation, whose
+  horizontal component points north. Its accuracy is limited to gyro bias ÷ (Earth rate × cos latitude). At Mahia,
+  that is 0.05° for a navigation-grade gyro. A cheaper "tactical" gyro (1°/h) can't gyrocompass at all, and the
+  azimuth then comes from an optical transfer on the pad (theodolite to a mirror on the IMU).
+
+**Why azimuth matters to a launcher.** An azimuth error rotates the whole computed frame about the vertical. The
+vehicle then steers the orbit plane by that angle, and the inclination is off by about the same amount. 0.05° is
+already 50 times our inclination accuracy with perfect navigation.
+
+### 6.2 Stellar-inertial navigation
+
+A **star tracker** is a camera that matches the star pattern it sees against a catalogue. It returns its own
+attitude relative to the stars (the J2000 frame), to a few arcseconds, with no drift. It cannot tell position or
+velocity.
+
+The trick that made it attractive for submarine-launched ballistic missiles, the SR-71 and launchers: during the
+boost, the attitude error and the velocity error it causes grow *together* (`f × φ`). A navigation filter that
+models this keeps track of how they are correlated. When the first star fix arrives after the boost, it measures
+the attitude error, and through the correlation the filter also corrects much of the velocity error that the
+misalignment caused. A missile launched from a submarine, whose initial azimuth is poor, recovers most of its
+accuracy this way.
+
+In our launcher:
+- the tracker sits under the fairing, so the first fix comes at fairing jettison (T+184 s, 110 km);
+- from then on it locks the attitude, including the pad azimuth error and the gyro drift;
+- through the correlation, it trims the velocity error from the stage-1 boost.
+
+### 6.3 The architecture as modelled
+
+```
+   devices (harness, lv/fly.py)        flight computer (C, fsw/), every 1/60 s frame
+  ┌───────────────────────┐ counts  ┌───────────────┐ body Δθ, Δv ┌────────────┐ r, v, attitude, ┌──────────┐ throttle
+  │ IMU (case frame)      ├────────►│ sensor        ├────────────►│ navigation ├───────────────►│ guidance,├──► gimbals
+  │ star tracker (J2000)  ├────────►│ processing    ├────────────►│ (lv_nav)   │ rates, accel.   │ control, │   jets
+  └───────────────────────┘ quat +  │ (lv_sp)       │ body att. + └────────────┘                 │ sequence │   events
+                            status, │ mission data: │ time tag                                   │ (lv_gnc) │
+                            time tag│ mountings,    │                                            └──────────┘
+                                    │ pulse weights,│
+                                    │ launch epoch  │
+                                    └───────────────┘
+```
+
+Real units do not deliver "the attitude" or "the acceleration" in vehicle axes:
+- **The IMU** sends *pulse counts* (Δθ, Δv per frame), in its own **case frame**. Ours is mounted upside down on its
+  shelf (case y, z = body −y, −z). The flight software turns counts into physical units with the pulse weights and
+  applies the nominal mounting from the **mission data load**: the vehicle-specific constants loaded before flight.
+- **The star tracker** sends the attitude of *its own* frame relative to J2000, as a quaternion. It comes with a
+  **time tag**: the moment of the exposure, 0.1 s before the message arrives (integration plus image processing).
+  It also sends a **status**: valid, or why not (no stars seen with the fairing on, Sun or Earth in the field of
+  view, rates too high to track).
+- **Frames.** The flight software navigates in its own inertial frame: the Earth-fixed frame frozen at T0 (the same
+  as JSBSim's). To use a J2000 attitude it needs the rotation from J2000 to that frame at T0: precession since 2000
+  (0.38° by 2027), nutation (17″ main term) and the Earth's rotation angle (sidereal time). These come from the
+  launch epoch in the mission data. Leaving precession out would put a 0.38° error into every fix.
+- **Mounting knowledge.** Each unit's true mounting differs from its nominal by what the ground alignment couldn't
+  measure: 20″ per axis here. The filter cannot separate that from its own error, so it is told about it (6.6).
+
+### 6.4 The units
+
+**IMU** (`IMU` in `lv/fly.py`; 1σ values, drawn once per flight with `--seed`):
+
+| | Navigation grade (default) | Tactical grade (`--imu tactical`) |
+|---|---|---|
+| Typical technology | Ring-laser or fibre-optic gyros, launcher class | Small fibre-optic or MEMS unit |
+| Gyro bias | 0.01°/h | 1°/h |
+| Angle random walk | 0.003°/√h | 0.1°/√h |
+| Gyro scale factor | 5 ppm | 100 ppm |
+| Accelerometer bias | 30 µg | 300 µg |
+| Velocity random walk | 0.01 m/s/√h | 0.05 m/s/√h |
+| Accelerometer scale factor | 50 ppm | 300 ppm |
+| Pad alignment: tilt / azimuth | 30 µrad / 0.9 mrad (gyrocompassing) | 300 µrad / 1.7 mrad (optical transfer) |
+| Pulse weights | 1″, 0.5 mm/s | same |
+
+How the harness makes the IMU's output:
+1. **The true increments come from the motion itself:** the inertial velocity change minus gravity, rotated into
+   body axes, which is exactly what an accelerometer senses. JSBSim's force sum leaves out the hold-down reaction,
+   which would make a pad accelerometer read zero.
+2. They are turned into the case frame through the *true* mounting.
+3. The errors are added: biases and scale factors, plus white noise every frame.
+4. The result is quantized into pulses. The fraction of a pulse carries over to the next frame, as in a real pulse
+   counter, so no velocity is lost to rounding.
+
+**Star tracker:**
+
+| Item | Value |
+|---|---|
+| Accuracy (1σ) | 5″ across the boresight, 35″ about it (a camera sees roll about its axis worse) |
+| Output | Every 0.2 s; quaternion tracker → J2000; exposure 0.1 s before delivery |
+| Mounting | Boresight along body −z: the zenith side of the vehicle in the coast, which keeps the Earth out of view |
+| Exclusions | Fairing on; Sun within 30° of the boresight; Earth's limb within 15°; body rate above 2°/s |
+
+### 6.5 Sensor processing (`fsw/lv_sp.c`)
+
+Every frame:
+- `SP_Imu`: check the status bit; pulses × pulse weight; case → body with the nominal mounting.
+- `SP_Star`: check the status; quaternion → matrix; J2000 → launch frame (the rotation `W`, computed once at
+  initialization by `SP_FrameJ2000` from the launch epoch); tracker → body with the nominal mounting. The result is
+  the body attitude the tracker implies, at the exposure time.
+
+### 6.6 Navigation (`fsw/lv_nav.c`)
+
+**Strapdown propagation** (each 1/60 s frame):
+1. Subtract the estimated gyro and accelerometer biases from the increments.
+2. Update the attitude quaternion with the rotation Δθ.
+3. Rotate Δv into the inertial frame with the mid-frame attitude.
+4. Add gravity (J2 model, at the mid-frame position).
+5. Integrate velocity and position (trapezoid).
+
+**The filter** is an error-state Kalman filter with 15 states:
+
+| States | Meaning |
+|---|---|
+| δr, δv (6) | Position and velocity error, inertial |
+| φ (3) | Attitude error, inertial (`C_est = (I − [φ×]) C_true`) |
+| δb_g, δb_a (6) | Gyro and accelerometer bias errors, body |
+
+Error dynamics:
+- `δṙ = δv`;
+- `δv̇ = G δr + [f×] φ − C δb_a`, where G is the gravity gradient;
+- `φ̇ = C δb_g`;
+- biases constant (with a small random walk).
+
+The `[f×] φ` term is the stellar-inertial coupling of 6.2. The covariance is propagated every frame with a
+second-order transition matrix.
+
+**Process noise** (how fast the filter's uncertainty grows):
+- angle and velocity random walk, from the IMU grade;
+- a **rotation-dependent attitude noise**: 20″ per radian of rotation. This stands for the IMU's residual
+  misalignment and scale-factor error, which turn every rotation of the vehicle (the 70° pitch-over, above all)
+  into attitude error.
+
+**Star-tracker update:**
+- *Residual:* the difference between the estimated attitude *at the fix's time tag* and the measured one. A 64-frame
+  attitude history makes the time-tag lookup possible.
+- *Noise model:* 5″ across the boresight and 35″ about it, plus the 20″ mounting knowledge.
+- *Correction:* the Kalman gain spreads the correction over all 15 states, then the estimate is corrected. The
+  Joseph form keeps the covariance positive.
+
+**Consistency check and re-acquisition** (an FDIR hook; FDIR is fault detection, isolation and recovery):
+- *Gating:* each fix's normalized residual is checked against a chi-square gate of 25 (3 degrees of freedom).
+  Outliers are rejected.
+- *The trap:* if the filter is over-confident about its own attitude, it rejects every good fix for ever.
+- *Recovery:* after 25 consecutive rejections (5 s), it concludes that it is the one that's wrong. It resets its
+  attitude uncertainty to the residual, cuts the attitude correlations, and accepts the fix. The count is reported.
+
+**Coast mode.** In unpowered flight (the 44-minute coast and after orbit insertion), the navigation stops
+integrating the accelerometers and propagates on gravity alone. Free fall reads zero, so the only thing the
+accelerometers would add is their bias, 0.8 m/s over the coast for navigation grade. Real launchers do the same,
+switching on the flight phase or on an acceleration threshold.
+
+### 6.7 What guidance now sees, and what is still truth
+
+`LV_Step` runs sensor processing and navigation, then builds a **navigated sensor set** for guidance and control:
+- position, velocity, attitude;
+- body rates and specific force (bias-compensated);
+- air-relative velocity, assuming no wind (velocity minus the Earth's rotation);
+- altitude, from the estimated position.
+
+Still truth, and the next candidates for models:
+- dynamic pressure, which a launcher computes from navigation and an atmosphere model;
+- mass, CG and inertia, which it estimates from the thrust model and measured acceleration;
+- thrust;
+- the propellant gauge.
+
+Two places needed real-world robustness once guidance ran on sensor data instead of truth:
+- **"Thrust OK" before closed-loop guidance.** At stage-2 ignition, the attitude is held until the filtered measured
+  acceleration has settled at 95 % of the expected value (3 s timeout).
+- **Filtered acceleration for PEG.** PEG plans with a 0.1 s filtered acceleration and re-plans every 0.1 s for the
+  first 2 s.
+
+Section 9 tells why.
+
+### 6.8 Running it
+
+    PYTHONPATH=.pylib python3 lv/fly.py --nav stellar                  # IMU + star tracker (navigation-grade IMU)
+    PYTHONPATH=.pylib python3 lv/fly.py --nav inertial                 # IMU only
+    PYTHONPATH=.pylib python3 lv/fly.py --nav stellar --imu tactical --seed 3
+    PYTHONPATH=.pylib python3 lv/fly.py --nav stellar --set nav_coast=0 nav_nutation=0   # see what each does
+
+| Option / parameter | Default | Meaning |
+|---|---|---|
+| `--nav` | truth | `truth` (steps 1–4), `inertial` (IMU only), `stellar` (IMU + star tracker) |
+| `--imu` | nav | IMU grade (6.4); also sets the filter's model of it |
+| `--seed` | 1 | The draw of unit errors, alignment errors, mountings and noise |
+| `--utc` | 2027-03-20T22:00:00Z | Launch time: the Sun direction and the J2000 → launch-frame rotation |
+| `C_bc`, `C_bt` | IMU upside down; tracker boresight −z | Nominal mountings (mission data) |
+| `imu_lsb_th`, `imu_lsb_dv` | 1″, 0.5 mm/s | Pulse weights (mission data) |
+| `jd0`, `nav_nutation` | from `--utc`, 1 | Launch epoch; include the main nutation term |
+| `nav_sig_mis`, `st_sig_mount` | 20″, 20″ | Rotation-dependent attitude noise; tracker mounting knowledge |
+| `st_period`, `st_gate`, `st_rej_max` | 0.2 s, 25, 25 | Fix interval used; chi-square gate; consecutive rejections before re-acquisition |
+| `nav_coast` | 1 | Coast mode |
+
+The printed report adds a navigation block: fixes used and rejected, re-acquisitions, the tracker's messages by
+status, and the navigation error (estimate − truth) at stage-1 cutoff, stage-2 cutoff, kick ignition and orbit.
+
+---
+
+## 7. The simulation harness
 
 File: `lv/fly.py` (with `lv/fsw.py` for the binding).
 
 **Loop.** JSBSim integrates at 120 Hz. Every second step (60 Hz) the harness does the following:
 1. builds the sensor structure from JSBSim's state (converting feet, pounds and slugs to SI, and NED angles to the
-   ECI attitude matrix; the propellant gauge sums each stage's fuel and oxidizer tanks);
+   ECI attitude matrix; the propellant gauge sums each stage's fuel and oxidizer tanks). With `--nav inertial` or
+   `stellar` it also produces the raw IMU and star-tracker messages (class `Devices`, chapter 6). The IMU's true
+   increments are accumulated over every 120 Hz plant step;
 2. calls `LV_Step`;
 3. applies the commands:
    - throttles;
@@ -657,6 +887,9 @@ Python, stops the run instead of silently corrupting data.
 | `perigee_km`, `apogee_km`, `sma_alt_km`, `incl_deg` | Osculating orbit (sphere formulas, altitudes above 6378.137 km) |
 | `throttle` | Throttle command of the burning stage-1 or stage-2 engine |
 | `blend`, `peg_limited` | 1 while stage 1 blends toward stage 2's command; 1 while PEG finds the target out of reach |
+| `nav_pos_err_m`, `nav_vel_err_mps`, `nav_att_err_deg` | Navigation error, estimate − truth (empty with `--nav truth`) |
+| `nav_sig_pos_m`, `nav_sig_vel_mps`, `nav_sig_att_deg` | The filter's own 1σ for the same (RSS of three axes): compare with the actual errors to judge its consistency |
+| `st_status`, `nav_fixes` | Star-tracker message status on the frames one arrived (−1: no message), fixes used so far |
 
 - `summary.txt`: events, final orbit, propellant left, max q.
 - The printed report adds: peak acceleration, lowest throttle, the attitude error over the first 20 s of stage-2
@@ -665,9 +898,9 @@ Python, stops the run instead of silently corrupting data.
 
 ---
 
-## 7. Results of the reference mission
+## 8. Results of the reference mission
 
-### 7.1 Timeline
+### 8.1 Timeline
 
 Defaults: 500 km, 97.4°, from Mahia. About 40 s of computing (90 s with `--coast 5800`).
 
@@ -693,7 +926,7 @@ The geodetic altitude in the plot (≈213 km at stage-2 cutoff) is higher than t
 50°S the ellipsoid surface lies ~13 km closer to the Earth's centre than the equatorial radius used for orbit
 altitudes.
 
-### 7.2 Accuracy
+### 8.2 Accuracy
 
 - **Inclination:** 97.393° against 97.40° (0.007°).
 - **Orbit shape:** right after the burn the osculating orbit is 497.9 x 503.1 km (eccentricity 0.0004).
@@ -705,10 +938,11 @@ altitudes.
 - **Control:**
   - gimbal under 0.35° throughout (0.75° in step 3, mostly the PEG-start slew);
   - attitude error under 1° in steady flight, 1.7° at most during the blend;
-  - stage 2 starts within 1° of its command (step 3: a 23° step, flown over ~5 s at 5°/s);
+  - stage 2 starts within 1° of its command (step 3: a 23° step, flown over ~5 s at 5°/s). Since step 5 the
+    "thrust OK" hold (6.7) adds about 0.3 s of attitude hold at ignition, and the figure is 1.6–1.9°;
   - a 4.6° step at kick ignition (unchanged: the coast's pre-alignment, 5.2).
 
-### 7.3 Earlier results that shaped the design
+### 8.3 Earlier results that shaped the design
 
 | Run | Result | Lesson |
 |---|---|---|
@@ -718,7 +952,7 @@ altitudes.
 | Kick stage without the J2 correction | Circular at 518 km | J2 shifts the apogee by ~18 km over the coast. Hence the on-board prediction |
 | 250 km, no kick stage, current vehicle (`--peri 0`) | 249.3 x 251.1 km, 42 kg left | Still works; more margin, as the payload is lighter |
 
-### 7.4 Step 4: what each change did
+### 8.4 Step 4: what each change did
 
 Each run is the reference mission with one feature or a combination switched on (`--set`). "Propellant left" is
 stage 2's at separation: the performance margin.
@@ -756,7 +990,51 @@ The same check on a feasible direct insertion (`--alt 250 --peri 0`) gives 247.7
 
 ---
 
-## 8. Things that went wrong along the way (and what they teach)
+### 8.5 Step 5: navigation accuracy
+
+A campaign of 20 flights: two IMU grades × {IMU only, IMU + star tracker} × 5 random draws (`--seed 1..5`: unit
+errors, alignment, mountings, noise). The reference mission throughout, coast mode on. "Inclination error" is
+against the 97.393° that the same guidance reaches on truth. The navigation errors are estimate − truth.
+
+| | Nav-grade, IMU only | Nav-grade, + star tracker | Tactical, IMU only | Tactical, + star tracker |
+|---|---|---|---|---|
+| Attitude error at stage-2 cutoff, mean / worst | 95″ / 163″ | 29″ / 65″ | 737″ / 1193″ | 34″ / 58″ |
+| Velocity error at stage-2 cutoff | 3.8 / 6.0 m/s | 1.5 / 2.5 m/s | 19 / 32 m/s | 4.4 / 7.4 m/s |
+| Position error at stage-2 cutoff | 0.7 / 1.1 km | 0.3 / 0.4 km | 2.8 / 4.6 km | 1.0 / 1.5 km |
+| **Inclination error** | 0.019° / 0.033° | **0.004° / 0.007°** | 0.064° / 0.105° | **0.007° / 0.010°** |
+| Transfer-orbit apogee (aim 487 km) | 481.8–488.9 km | 481.4–487.1 km | 472.0–502.6 km | 460.2–500.7 km |
+| Final orbit, perigee / apogee range | 496.6–500.7 / 500.1–504.3 km | 496.7–498.6 / 500.2–503.4 km | 468.8–503.3 / 501.9–518.1 km | 474.7–503.4 / 497.8–516.4 km |
+
+No fix was rejected in any flight, and no re-acquisition was needed. Each stellar flight used about 15 400 fixes.
+
+What the table teaches:
+- **The star tracker fixes the attitude, and with it the orbit plane.** Inclination error falls 5× with the
+  navigation-grade IMU and 9× with the tactical one. With star fixes, the cheap IMU reaches a better plane than the
+  expensive one alone. The pad azimuth error (0.05–0.1°) is removed at the first fix, and so is the gyro drift.
+- **The attitude floor is the mounting knowledge, not the tracker.** Stellar attitude errors are 30–60″, not the
+  tracker's 5″. The filter converges to the tracker's view of the body, and that view is off by the tracker's
+  20″-per-axis mounting error. On real vehicles this is why the tracker and the IMU share a rigid, carefully
+  aligned bracket.
+- **It also trims the velocity error, through the boost correlation:** from 3.8 to 1.5 m/s for navigation grade,
+  and 19 to 4.4 m/s for tactical. What remains is mostly accelerometer error (bias, and scale factor × the
+  7.5 km/s gained), which star fixes cannot observe.
+- **So stellar-inertial does not fix the orbit's energy.** With the tactical IMU, the transfer-orbit apogee still
+  scatters by ±20 km and the final orbit by ±25 km. Fixing that needs a position and velocity measurement: GNSS
+  on today's launchers, or a much better accelerometer.
+- **Coasting magnifies velocity errors into position errors.** At kick ignition, 44 minutes later, the position
+  error is 7–15 km (navigation grade) even with coast mode on. That is mostly *along-track*: the vehicle is a little
+  ahead of or behind where the navigation thinks, on almost the same orbit. Kepler's laws turn a small velocity
+  error into a growing phase error. Orbit-shape errors matter far more for the circularization, and they stay
+  small, as the final orbits show.
+
+With one draw, coast mode made a large difference (seed 1, stellar):
+
+| | Kick-ignition navigation error |
+|---|---|
+| Accelerometers integrated through the coast (`nav_coast=0`) | 1751 m, 2.46 m/s |
+| Coast mode (default) | 271 m, 0.26 m/s |
+
+## 9. Things that went wrong along the way (and what they teach)
 
 - **The rocket exploded off the pad.** It reached 950 m and 120 kPa two seconds after release, which is impossible.
   - JSBSim's initial altitude refers to the **CG**, not the base. Set to 0.5 ft, it put the pad contacts 8.4 m
@@ -785,18 +1063,36 @@ The same check on a feasible direct insertion (`--alt 250 --peri 0`) gives 247.7
     steering, into the ground. The fix was one condition. It was found by switching features on one at a time:
     only the blend broke the mission.
 - **J2 matters for a coast of half an orbit** (section 3.8).
+- **Navigation lessons (step 5).** Moving guidance from truth to sensors exposed problems that truth had hidden:
+  - **An over-confident filter locks itself out.** The first stellar run rejected all 1078 star fixes. The filter's
+    model had no mounting errors and no rotation-dependent attitude noise, so after the pitch-over it believed its
+    attitude to 10″ about one axis. Its actual error was 70–100″. Every good fix then looked like an outlier, and
+    with gating alone nothing would ever have brought it back. The cure is honest error modelling (6.6), plus the
+    re-acquisition hook as a safety net.
+  - **Data latency at a discontinuity.** The IMU message carries the *previous* frame's increments. At stage-2
+    ignition the thrust appears in one plant step, and JSBSim's multistep integrator overshoots that step by 25 % in
+    the first frame's velocity change, which the sensed acceleration inherits. PEG planned on that single frame
+    and kept the plan for its one-second cycle: a 10° command error at ignition. Truth sensors had masked both
+    effects. The fix is what real flight software does: confirm thrust ("thrust OK") before closing the guidance
+    loop, plan with a filtered acceleration, and re-plan fast while it settles.
+  - **The accelerometers lie quietly in free fall.** With nothing to measure, they still add their bias, and over
+    a 44-minute coast that dominated the navigation error until coast mode was added.
+  - **One build-script slip.** A `git checkout` used to undo a temporary debug change also reverted the new source
+    files out of `build.sh`. The library then failed to load (`undefined symbol`). The size check between C and
+    Python structures catches layout mistakes, not missing files.
 
 ---
 
-## 9. Known limits and next steps
+## 10. Known limits and next steps
 
 | Area | Status | Next |
 |---|---|---|
-| Navigation | Truth from the simulator | IMU model (gyro and accelerometer errors), strapdown navigation, stellar-inertial updates (star tracker) and/or GNSS |
+| Navigation | Done (step 5): IMU and star tracker as units, sensor processing, stellar-inertial Kalman filter, coast mode | GNSS receiver (position and velocity: fixes the orbit's energy); IMU lever arm and vibration; tracker blinding studies across launch times (`--utc`) |
+| Avionics architecture | One IMU, one star tracker, no faults | Redundancy (several IMUs, two trackers), fault injection, FDIR (detection, isolation, reconfiguration), event log; later a data-bus model and timing |
 | Throttling | Done (step 4): 4.5 g cap, 30 kPa max-q limiter | Throttle response lag and dispersion; deep-throttle limit from real data |
 | Robustness | Done (step 4): propellant guard, graceful under-performance | Choose what to sacrifice when short (e.g. keep perigee, give up apogee), abort modes |
 | Transients | Done (step 4): blend gives < 1° at stage-2 start | Predict the state at stage-1 burnout for the blend (removes the ±6° swing) |
-| Sensors | Mass, thrust and propellant are truth | Estimate mass from thrust and acceleration; gauge errors |
+| Sensors | Dynamic pressure, mass, thrust and propellant are truth | q from navigation + atmosphere model; mass from thrust and acceleration; gauge errors |
 | Environment | No wind, no gusts | Wind profiles, gust response, α·q margins |
 | Structure | Rigid vehicle, no propellant slosh | Bending modes and slosh: the classic TVC design problems |
 | Targeting | Osculating circularization (≈5 km mean offset) | Mean-element targeting |
@@ -808,7 +1104,7 @@ Downstream: hand the injection state to SatObject (astrogator), and possibly reu
 
 ---
 
-## 10. Step 1: the J246 example
+## 11. Step 1: the J246 example
 
     PYTHONPATH=.pylib python3 fly_j246.py               # the stock script (ends at T+420 s)
     PYTHONPATH=.pylib python3 fly_j246.py --end 1200    # past its end: it falls back (impact about T+648 s)

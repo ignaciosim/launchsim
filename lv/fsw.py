@@ -10,12 +10,16 @@ D, I = ctypes.c_double, ctypes.c_int
 
 class Sensors(ctypes.Structure):
 	_fields_ = [("t", D), ("r", D * 3), ("v", D * 3), ("Cbi", D * 9), ("w", D * 3), ("vab", D * 3), ("fb", D * 3),
-	            ("qbar", D), ("alt", D), ("mass", D), ("cg_x", D), ("inertia", D * 3), ("thrust", D * 3), ("lat0", D), ("prop", D * 3)]
+	            ("qbar", D), ("alt", D), ("mass", D), ("cg_x", D), ("inertia", D * 3), ("thrust", D * 3), ("lat0", D), ("prop", D * 3),
+	            ("imu_cnt_th", I * 3), ("imu_cnt_dv", I * 3), ("imu_status", I), ("Cbi_align", D * 9),
+	            ("st_new", I), ("st_status", I), ("st_t", D), ("st_q", D * 4)]
 
 
 class Commands(ctypes.Structure):
 	_fields_ = [("throttle", D * 3), ("gimbal", (D * 2) * 2), ("rcs", D * 3), ("release", I), ("sep1", I), ("fairing", I),
-	            ("sep2", I), ("mode", I), ("dcmd", D * 3), ("att_err_deg", D), ("tgo", D), ("peg_A", D), ("peg_B", D), ("vn", D), ("peg_limited", I), ("blend", I)]
+	            ("sep2", I), ("mode", I), ("dcmd", D * 3), ("att_err_deg", D), ("tgo", D), ("peg_A", D), ("peg_B", D), ("vn", D), ("peg_limited", I), ("blend", I),
+	            ("nav_r", D * 3), ("nav_v", D * 3), ("nav_Cbi", D * 9), ("nav_bg", D * 3), ("nav_ba", D * 3), ("nav_sig", D * 3),
+	            ("nav_fixes", I), ("nav_rej", I), ("nav_reacq", I)]
 
 
 class Params(ctypes.Structure):
@@ -24,7 +28,10 @@ class Params(ctypes.Structure):
 	            ("rate_max", D), ("rcs_max", D), ("rcs_max_py", D), ("wn_rcs", D), ("rate_max_rcs", D), ("wn_roll", D), ("fairing_alt", D), ("fairing_qbar", D), ("sep_delay", D), ("ign_delay", D),
 	            ("peg_cycle", D), ("peg_freeze", D), ("fn_max", D), ("mu", D), ("re", D), ("omega_e", D),
 	            ("g_max", D), ("q_max", D), ("q_lead", D), ("q_gain", D), ("thr_min", D), ("prop_reserve", D), ("m2_ign", D), ("thrust2", D),
-	            ("q_blend", D), ("aq_blend", D), ("blend_rate", D)]
+	            ("q_blend", D), ("aq_blend", D), ("blend_rate", D),
+	            ("nav_mode", I), ("C_bc", D * 9), ("C_bt", D * 9), ("imu_lsb_th", D), ("imu_lsb_dv", D), ("jd0", D), ("nav_nutation", I),
+	            ("nav_sig_r0", D), ("nav_sig_v0", D), ("nav_sig_tilt0", D), ("nav_sig_az0", D), ("nav_sig_bg0", D), ("nav_sig_ba0", D),
+	            ("nav_arw", D), ("nav_vrw", D), ("nav_bg_rw", D), ("nav_ba_rw", D), ("st_sig_cross", D), ("st_sig_bore", D), ("st_period", D), ("st_gate", D), ("nav_sig_mis", D), ("st_sig_mount", D), ("st_rej_max", I), ("nav_coast", I)]
 
 
 MODES = ["PAD", "VERTICAL", "KICK", "GRAVITY_TURN", "STAGING", "PEG", "SEP2", "COAST", "CIRC", "ORBIT"]

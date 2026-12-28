@@ -31,6 +31,169 @@ PAD = {"lat": -39.2615, "lon": 177.8649, "h_m": 30.0}     # Mahia LC-1 (approx.)
 DT = 1.0 / 120.0          # plant step [s]
 CTRL_EVERY = 2            # flight software at 60 Hz
 GIMBAL = {"tau": 0.04, "rate": math.radians(30.0)}         # actuator: first-order lag [s], rate limit [rad/s]
+J2 = 1.08263e-3
+DEG, ARCSEC, UG = math.pi / 180.0, math.pi / 180.0 / 3600.0, 9.80665e-6
+
+# IMU grades (1-sigma). nav: ring-laser / fibre-optic navigation grade, as launchers fly; it can find north on the pad by
+# gyrocompassing (azimuth error ~ gyro bias / (earth rate x cos latitude)). tactical: a small, cheap unit; too noisy to
+# gyrocompass, so the azimuth comes from an optical transfer on the pad.
+IMU = {
+	"nav": {"bg": 0.01 * DEG / 3600, "arw": 0.003 * DEG / 60, "sfg": 5e-6, "ba": 30 * UG, "vrw": 0.01 / 60, "sfa": 50e-6,
+	        "tilt": 30e-6, "az": 0.9e-3},
+	"tactical": {"bg": 1.0 * DEG / 3600, "arw": 0.1 * DEG / 60, "sfg": 100e-6, "ba": 300 * UG, "vrw": 0.05 / 60, "sfa": 300e-6,
+	             "tilt": 300e-6, "az": 1.7e-3},
+}
+STAR = {"cross": 5 * ARCSEC, "bore": 35 * ARCSEC, "period": 0.2, "latency": 0.1, "sun_excl": 30 * DEG, "limb_excl": 15 * DEG,
+        "rate_max": 2 * DEG}
+MOUNT_SIG = 20 * ARCSEC      # mounting misalignment left after ground optical alignment, each unit vs the body (1-sigma per axis)
+ST_CODES = {None: 0, "fairing": 1, "sun": 2, "earth": 3, "rate": 4}
+
+
+def grav(r):                     # J2 gravity, inertial (the Earth's axis is z)
+	rn = np.linalg.norm(r)
+	z2, k, m = r[2] ** 2 / rn ** 2, 1.5 * J2 * (RE / rn) ** 2, -MU / rn ** 3
+	return m * r * np.array([1 + k * (1 - 5 * z2), 1 + k * (1 - 5 * z2), 1 + k * (3 - 5 * z2)])
+
+
+def rotvec(a):                   # rotation matrix of the rotation vector a (active)
+	th = np.linalg.norm(a)
+	if th < 1e-15:
+		return np.eye(3)
+	k = a / th
+	K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+	return np.eye(3) + math.sin(th) * K + (1 - math.cos(th)) * K @ K
+
+
+def C2q(C):                      # rotation matrix (body -> reference) -> quaternion, scalar first
+	tr = np.trace(C)
+	if tr > 0:
+		S = 2 * math.sqrt(tr + 1)
+		q = [0.25 * S, (C[2, 1] - C[1, 2]) / S, (C[0, 2] - C[2, 0]) / S, (C[1, 0] - C[0, 1]) / S]
+	else:
+		i = int(np.argmax(np.diag(C)))
+		j, k = (i + 1) % 3, (i + 2) % 3
+		S = 2 * math.sqrt(1 + C[i, i] - C[j, j] - C[k, k])
+		q = [0.0] * 4
+		q[0] = (C[k, j] - C[j, k]) / S
+		q[1 + i] = 0.25 * S
+		q[1 + j] = (C[j, i] + C[i, j]) / S
+		q[1 + k] = (C[k, i] + C[i, k]) / S
+	q = np.array(q)
+	return q / np.linalg.norm(q) * (1 if q[0] >= 0 else -1)
+
+
+def frame_j2000(jd_utc):
+	"""J2000 -> JSBSim's inertial frame (the Earth-fixed frame frozen at T0): precession (IAU 1976), the main nutation
+	term, apparent sidereal time. The truth side always includes nutation; the flight software may leave it out."""
+	def R1(a): c, s_ = math.cos(a), math.sin(a); return np.array([[1, 0, 0], [0, c, s_], [0, -s_, c]])
+	def R2(a): c, s_ = math.cos(a), math.sin(a); return np.array([[c, 0, -s_], [0, 1, 0], [s_, 0, c]])
+	def R3(a): c, s_ = math.cos(a), math.sin(a); return np.array([[c, s_, 0], [-s_, c, 0], [0, 0, 1]])
+	d = jd_utc - 2451545.0
+	T = (d + 69.184 / 86400) / 36525
+	zeta, z, th = [(c1 * T + c2 * T ** 2 + c3 * T ** 3) * ARCSEC for c1, c2, c3 in
+	               ((2306.2181, 0.30188, 0.017998), (2306.2181, 1.09468, 0.018203), (2004.3109, -0.42665, -0.041833))]
+	eps0 = math.radians(23.439291 - 0.0130042 * T)
+	om = math.radians(125.04452 - 1934.136261 * T)
+	dpsi, deps = -17.20 * math.sin(om) * ARCSEC, 9.20 * math.cos(om) * ARCSEC
+	P = R3(-z) @ R2(th) @ R3(-zeta)
+	N = R1(-(eps0 + deps)) @ R3(-dpsi) @ R1(eps0)
+	gast = math.radians((280.46061837 + 360.98564736629 * d) % 360.0) + dpsi * math.cos(eps0 + deps)
+	return R3(gast) @ N @ P
+
+
+def sun_j2000(jd_utc):           # low-precision almanac (0.01 deg)
+	n = jd_utc - 2451545.0
+	L, g = math.radians(280.460 + 0.9856474 * n), math.radians(357.528 + 0.9856003 * n)
+	lam, eps = L + math.radians(1.915) * math.sin(g) + math.radians(0.020) * math.sin(2 * g), math.radians(23.439 - 4e-7 * n)
+	return np.array([math.cos(lam), math.cos(eps) * math.sin(lam), math.sin(eps) * math.sin(lam)])
+
+
+def jd_of(utc):
+	import datetime
+	t = datetime.datetime.strptime(utc, "%Y-%m-%dT%H:%M:%SZ")
+	return 2451545.0 + (t - datetime.datetime(2000, 1, 1, 12)).total_seconds() / 86400.0
+
+
+class Devices:
+	"""The avionics units as the flight computer sees them.
+
+	IMU: angle and velocity pulses in its own case frame, one message per flight-software frame. The true increments
+	come from the motion itself (the inertial velocity change minus gravity is what an accelerometer senses; JSBSim's
+	force sum leaves out the hold-down reaction on the pad), turned into the case frame through the TRUE mounting
+	(nominal plus an unknown misalignment), given the unit's errors (biases and scale factors drawn once, white noise
+	every frame), and quantized into pulses; the fraction of a pulse carries over, as in a real pulse counter.
+
+	Star tracker: every STAR period, the attitude of its own frame relative to J2000, time-tagged at the exposure
+	(STAR latency before delivery), or a status code saying why there is none (fairing on, Sun or Earth in the field
+	of view, rates too high to track)."""
+
+	def __init__(self, p, grade, rng, utc):
+		e = IMU[grade]
+		self.e, self.rng = e, rng
+		self.bg, self.ba = rng.normal(0, e["bg"], 3), rng.normal(0, e["ba"], 3)
+		self.sfg, self.sfa = rng.normal(0, e["sfg"], 3), rng.normal(0, e["sfa"], 3)
+		self.C_bc = np.array(p.C_bc[:]).reshape(3, 3) @ rotvec(rng.normal(0, MOUNT_SIG, 3))   # true case -> body
+		self.C_bt = np.array(p.C_bt[:]).reshape(3, 3) @ rotvec(rng.normal(0, MOUNT_SIG, 3))   # true tracker -> body
+		self.lsb = (p.imu_lsb_th, p.imu_lsb_dv)
+		jd = jd_of(utc)
+		self.W = frame_j2000(jd)                                     # J2000 -> inertial (truth)
+		self.sun = self.W @ sun_j2000(jd)
+		self.dth, self.dv, self.prev = np.zeros(3), np.zeros(3), None
+		self.res_th, self.res_dv = np.zeros(3), np.zeros(3)
+		self.hist = []                                               # (t, C_bi, w, r, fairing_off) per frame
+		self.t_st = -1e9
+		self.why = {}
+
+	def plant_step(self, r, v, C, w):
+		"""after each plant step: the true body increments (trapezoid on the rates, gravity at mid-step)"""
+		if self.prev is not None:
+			r0, v0, C0, w0 = self.prev
+			self.dth += 0.5 * (w0 + w) * DT
+			self.dv += 0.5 * (C0 + C).T @ ((v - v0) - grav(0.5 * (r0 + r)) * DT)
+		self.prev = (r, v, C, w)
+
+	def imu(self, dt):
+		e, rng = self.e, self.rng
+		th_c, dv_c = self.C_bc.T @ self.dth, self.C_bc.T @ self.dv
+		self.dth[:], self.dv[:] = 0.0, 0.0
+		if dt > 0:
+			th_c = (1 + self.sfg) * th_c + self.bg * dt + rng.normal(0, e["arw"] * math.sqrt(dt), 3)
+			dv_c = (1 + self.sfa) * dv_c + self.ba * dt + rng.normal(0, e["vrw"] * math.sqrt(dt), 3)
+		a_th, a_dv = self.res_th + th_c, self.res_dv + dv_c
+		n_th, n_dv = np.round(a_th / self.lsb[0]), np.round(a_dv / self.lsb[1])
+		self.res_th, self.res_dv = a_th - n_th * self.lsb[0], a_dv - n_dv * self.lsb[1]
+		return n_th.astype(int), n_dv.astype(int)
+
+	def star(self, t, C, w, r, fairing_off):
+		"""(new message, status, time tag, quaternion tracker -> J2000)"""
+		self.hist.append((t, C, w, r, fairing_off))
+		if len(self.hist) > 120:
+			self.hist.pop(0)
+		if t - self.t_st < STAR["period"] - 1e-9:
+			return 0, 0, 0.0, None
+		self.t_st = t
+		te = t - STAR["latency"]
+		h = min(self.hist, key=lambda x: abs(x[0] - te))
+		if abs(h[0] - te) > 0.01:
+			return 0, 0, 0.0, None
+		_, C, w, r, fairing_off = h
+		bs_i = C @ self.C_bt[:, 2]
+		rn = np.linalg.norm(r)
+		reason = None
+		if not fairing_off:
+			reason = "fairing"
+		elif math.acos(np.clip(bs_i @ self.sun, -1, 1)) < STAR["sun_excl"]:
+			reason = "sun"
+		elif math.acos(np.clip(bs_i @ (-r / rn), -1, 1)) < math.asin(min(1.0, RE / rn)) + STAR["limb_excl"]:
+			reason = "earth"
+		elif np.linalg.norm(w) > STAR["rate_max"]:
+			reason = "rate"
+		self.why[reason] = self.why.get(reason, 0) + 1
+		if reason:
+			return 1, ST_CODES[reason], h[0], None
+		nu = self.rng.normal(0, 1, 3) * np.array([STAR["cross"], STAR["cross"], STAR["bore"]])   # tracker axes
+		C_it = C @ self.C_bt @ rotvec(nu)                            # measured tracker -> inertial
+		return 1, 0, h[0], C2q(self.W.T @ C_it)
 
 
 def Rz(a):
@@ -62,6 +225,14 @@ def elements(r, v):
 	return (a * (1 - e) - RE) / 1e3, (a * (1 + e) - RE) / 1e3, math.degrees(math.acos(h[2] / np.linalg.norm(h))), e
 
 
+def nav_errors(c, plant):
+	"""navigation error (estimate vs truth): position [m], velocity [m/s], attitude [deg]"""
+	r, v, C, _ = plant.truth()
+	dC = np.array(c.nav_Cbi[:]).reshape(3, 3) @ C.T
+	ang = math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(dC) - 1) / 2))))
+	return np.linalg.norm(np.array(c.nav_r[:]) - r), np.linalg.norm(np.array(c.nav_v[:]) - v), ang
+
+
 class Plant:
 	def __init__(self):
 		self.f = f = jsbsim.FGFDMExec(root_dir=ROOT)
@@ -82,6 +253,17 @@ class Plant:
 		f["forces/hold-down"] = 1
 		self.gim = np.zeros((2, 2))      # actuator positions [rad]
 		self.sep2 = False
+		self.fairing_off = False
+
+	def truth(self):
+		"""inertial position, velocity, attitude (body -> inertial) and inertial body rates"""
+		f = self.f
+		lat, lon = math.radians(f["position/lat-geod-deg"]), math.radians(f["position/long-gc-deg"])
+		C = Rz(f["position/epa-rad"]) @ ned_to_ecef(lat, lon) @ body_to_ned(f["attitude/phi-rad"], f["attitude/theta-rad"], f["attitude/psi-rad"])
+		r = np.array([f["position/eci-%s-ft" % a] * FT for a in "xyz"])
+		v = np.array([f["velocities/eci-%s-fps" % a] * FT for a in "xyz"])
+		w = np.array([f["velocities/%si-rad_sec" % a] for a in "pqr"])
+		return r, v, C, w
 
 	def sense(self, s):
 		f = self.f
@@ -122,6 +304,7 @@ class Plant:
 		if c.sep1:
 			f["inertia/pointmass-weight-lbs[3]"] = 0.0
 		if c.fairing:
+			self.fairing_off = True
 			f["inertia/pointmass-weight-lbs[1]"] = 0.0
 		if c.sep2 and not self.sep2:              # stage 2 leaves with its leftover propellant
 			self.sep2 = True
@@ -133,7 +316,8 @@ class Plant:
 
 COLS = ["t_s", "mode", "alt_km", "downrange_km", "v_inertial_mps", "v_air_mps", "mach", "qbar_kpa", "alpha_deg", "beta_deg",
         "theta_deg", "att_err_deg", "gimbal_pitch_deg", "gimbal_yaw_deg", "rcs_roll_nm", "rcs_pitch_nm", "rcs_yaw_nm", "roll_rate_dps", "mass_kg",
-        "thrust_kn", "accel_g", "tgo_s", "vn_mps", "perigee_km", "apogee_km", "incl_deg", "r_alt_km", "sma_alt_km", "throttle", "blend", "peg_limited"]
+        "thrust_kn", "accel_g", "tgo_s", "vn_mps", "perigee_km", "apogee_km", "incl_deg", "r_alt_km", "sma_alt_km", "throttle", "blend", "peg_limited",
+        "nav_pos_err_m", "nav_vel_err_mps", "nav_att_err_deg", "nav_sig_pos_m", "nav_sig_vel_mps", "nav_sig_att_deg", "st_status", "nav_fixes"]
 
 
 def main():
@@ -145,24 +329,58 @@ def main():
 	ap.add_argument("--tmax", type=float, default=12000.0)
 	ap.add_argument("--coast", type=float, default=60.0, help="keep flying this long after cutoff [s] (5700: one orbit at 500 km)")
 	ap.add_argument("--set", nargs="*", default=[], help="flight software parameters, name=value")
+	ap.add_argument("--nav", choices=("truth", "inertial", "stellar"), default="truth",
+	                help="navigation: simulator truth; IMU only; IMU with star-tracker updates")
+	ap.add_argument("--imu", choices=sorted(IMU), default="nav", help="IMU grade (sets the unit's errors and the filter's model of them)")
+	ap.add_argument("--seed", type=int, default=1, help="random draw of the unit errors, alignment and noise")
+	ap.add_argument("--utc", default="2027-03-20T22:00:00Z", help="launch time (sets the Sun and the J2000 frame)")
 	a = ap.parse_args()
 	over = {"target_alt": a.alt * 1e3, "insert_peri": a.peri * 1e3, "target_incl": a.incl}
 	for kv in a.set:
 		k, v = kv.split("=", 1)
 		over[k] = float(v)
-	fsw = FlightSoftware(**over)
+	dev = None
+	if a.nav != "truth":
+		e = IMU[a.imu]
+		over.update({"nav_mode": 1 if a.nav == "inertial" else 2, "jd0": jd_of(a.utc),
+		             "nav_sig_tilt0": e["tilt"], "nav_sig_az0": e["az"], "nav_sig_bg0": e["bg"], "nav_sig_ba0": e["ba"],
+		             "nav_arw": e["arw"], "nav_vrw": e["vrw"]})
+	fsw = FlightSoftware(**{k: (int(v) if k in ("nav_mode", "nav_nutation", "southward", "st_rej_max", "nav_coast") else v) for k, v in over.items()})
 	plant = Plant()
 	plant.sense(fsw.s)
+	if a.nav != "truth":
+		rng = np.random.default_rng(a.seed)
+		dev = Devices(fsw.p, a.imu, rng, a.utc)
+		r_, v_, C_, w_ = plant.truth()
+		dev.plant_step(r_, v_, C_, w_)
+		# pad alignment: levelling leaves a small tilt, gyrocompassing (or an optical transfer) an azimuth error
+		up = r_ / np.linalg.norm(r_)
+		e1 = np.cross([0.0, 0.0, 1.0], up)
+		e1 /= np.linalg.norm(e1)
+		e2 = np.cross(up, e1)
+		phi0 = IMU[a.imu]["tilt"] * (rng.normal() * e1 + rng.normal() * e2) + IMU[a.imu]["az"] * rng.normal() * up
+		fsw.s.Cbi_align[:] = (rotvec(-phi0) @ C_).ravel().tolist()
 	fsw.init()
+	t_frame = fsw.s.t
+	nav_at = {}
 	r0 = np.array(fsw.s.r)
 	rows, events, step, next_rec, last_mode, t_cut, transfer = [], [], 0, 0.0, -1, None, None
-	stats = {"qmax": (0.0, 0.0), "alpha_q": 0.0, "gimbal": 0.0, "att": 0.0, "g": (0.0, 0.0), "att2": 0.0, "limited": False, "thr": (1.0, 0.0)}
+	stats = {"qmax": (0.0, 0.0), "alpha_q": 0.0, "gimbal": 0.0, "att": 0.0, "g": (0.0, 0.0), "att2": (0.0, 0.0), "limited": False, "thr": (1.0, 0.0)}
 	t_peg = None
 	c = fsw.c
 	while True:
 		f = plant.f
 		if step % CTRL_EVERY == 0:
 			plant.sense(fsw.s)
+			if dev:
+				th, dv = dev.imu(fsw.s.t - t_frame)
+				t_frame = fsw.s.t
+				fsw.s.imu_cnt_th[:], fsw.s.imu_cnt_dv[:], fsw.s.imu_status = th.tolist(), dv.tolist(), 1
+				r_, v_, C_, w_ = plant.truth()
+				new, code, tt, q = dev.star(fsw.s.t, C_, w_, r_, plant.fairing_off)
+				fsw.s.st_new, fsw.s.st_status, fsw.s.st_t = new, code, tt
+				if q is not None:
+					fsw.s.st_q[:] = q.tolist()
 			c = fsw.step()
 			if c.mode != last_mode:
 				events.append((fsw.s.t, MODES[c.mode]))
@@ -173,9 +391,13 @@ def main():
 					t_peg = fsw.s.t
 				if c.mode == M["SEP2"]:
 					transfer = elements(np.array(fsw.s.r), np.array(fsw.s.v))
+				if dev and c.mode in (M["STAGING"], M["SEP2"], M["CIRC"], M["ORBIT"]):
+					nav_at[MODES[c.mode]] = nav_errors(c, plant)
 		plant.act(c, fsw.p.gimbal_max, DT)
 		f.run()
 		step += 1
+		if dev:
+			dev.plant_step(*plant.truth())
 		t = f["simulation/sim-time-sec"]
 		alt = f["position/h-sl-ft"] * FT
 		qbar = f["aero/qbar-psf"] * PSF
@@ -190,7 +412,8 @@ def main():
 		if c.mode in (M["GRAVITY_TURN"], M["PEG"], M["CIRC"]):
 			stats["att"] = max(stats["att"], c.att_err_deg)
 		if t_peg is not None and t - t_peg < 20.0:
-			stats["att2"] = max(stats["att2"], c.att_err_deg)
+			if c.att_err_deg > stats["att2"][0]:
+				stats["att2"] = (c.att_err_deg, t)
 		if c.mode == M["PEG"]:
 			stats["limited"] = bool(c.peg_limited)       # as it stands at cutoff
 		m_now = f["inertia/mass-slugs"] * SLUG
@@ -213,7 +436,9 @@ def main():
 			             m, sum(f["propulsion/engine[%d]/thrust-lbs" % i] for i in (0, 1, 2)) * LBF / 1e3,
 			             math.sqrt(sum((f["forces/fb%s-total-lbs" % k] * LBF / m) ** 2 for k in "xyz")) / 9.80665,
 			             c.tgo, c.vn, pe, apo, inc, (np.linalg.norm(r) - RE) / 1e3, (pe + apo) / 2.0,
-			             c.throttle[1] if c.mode >= M["PEG"] else c.throttle[0], c.blend, c.peg_limited])
+			             c.throttle[1] if c.mode >= M["PEG"] else c.throttle[0], c.blend, c.peg_limited]
+			            + (list(nav_errors(c, plant)) + [c.nav_sig[0], c.nav_sig[1], math.degrees(c.nav_sig[2]), fsw.s.st_status if fsw.s.st_new else -1, c.nav_fixes]
+			               if dev else [float("nan")] * 6 + [-1, 0]))
 			next_rec += 0.5
 		if t >= a.tmax or (t_cut is not None and t >= t_cut + a.coast):
 			break
@@ -232,9 +457,15 @@ def main():
 	print("events:", ", ".join("%s T+%.1f" % (n, t) for t, n in events))
 	print("max q %.1f kPa at T+%.0f s; max alpha*q %.1f deg*kPa; max gimbal %.2f deg; max attitude error (guided phases) %.2f deg" % (
 		stats["qmax"][0] / 1e3, stats["qmax"][1], stats["alpha_q"], stats["gimbal"], stats["att"]))
-	print("max acceleration %.2f g at T+%.0f s; lowest throttle %.2f at T+%.0f s; attitude error in the first 20 s of stage-2 guidance %.2f deg%s" % (
-		stats["g"][0], stats["g"][1], stats["thr"][0], stats["thr"][1], stats["att2"],
+	print("max acceleration %.2f g at T+%.0f s; lowest throttle %.2f at T+%.0f s; attitude error in the first 20 s of stage-2 guidance %.2f deg (T+%.1f s)%s" % (
+		stats["g"][0], stats["g"][1], stats["thr"][0], stats["thr"][1], stats["att2"][0], stats["att2"][1],
 		"; PEG WAS PROPELLANT-LIMITED (target out of reach)" if stats["limited"] else ""))
+	if dev:
+		print("navigation: %s, %s-grade IMU, seed %d; star fixes used %d, rejected %d, attitude re-acquisitions %d; tracker messages: %s" % (
+			a.nav, a.imu, a.seed, c.nav_fixes, c.nav_rej, c.nav_reacq, ", ".join("%s %d" % (k or "valid", n) for k, n in sorted(dev.why.items(), key=lambda x: -x[1]))))
+		for k in ("STAGING", "SEP2", "CIRC", "ORBIT"):
+			if k in nav_at:
+				print("  nav error at %-8s position %8.1f m, velocity %6.2f m/s, attitude %7.4f deg" % ((k,) + nav_at[k]))
 	if transfer:
 		print("stage-2 cutoff: transfer orbit %.1f x %.1f km, inclination %.3f deg" % transfer[:3])
 	print("final: perigee %.1f km, apogee %.1f km, inclination %.3f deg (target %g km circular, %.2f deg); propellant left: stage 2 %.1f kg%s, kick stage %.2f kg" % (
