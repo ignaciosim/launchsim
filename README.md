@@ -4833,11 +4833,14 @@ needs. The replay holds the first frame for 8 s at each log's start while Flight
 
 ### 20.4 Limits
 
-- **FlightGear is a flight simulator.** It draws the Earth from orbit acceptably, but at 7 km/s scenery tiles load
-  slower than the ground passes underneath, so the entry may show gaps at first, especially when replayed
-  faster; low and slow (the last part of the entry, TAEM, the landing, the launch's first minutes) look best.
-  For the global view (the whole orbit, the ground track, the entry seen from afar), the Cesium-based viewer planned
-  for later is the better tool; the replay logs are its input too.
+- **FlightGear is a flight simulator, and it shows below about 30 km.** Watched in the replay, the entry (120 to
+  28 km) came out as sky and atmospheric glow without terrain. FlightGear's weather had the visibility at altitude
+  at 16 km, and it draws terrain only out to 30 km (its "bare" level of detail). Both can be raised: through its web
+  interface during the replay, visibility 300 km and terrain to 160 km brought some ground back from 60 km, but
+  low-detail and at a high cost on the Mac's GPU, so they went back to their defaults. FlightGear is the tool for
+  the low and slow parts: TAEM, the approach and landing, the launch's first minutes. For the high parts (the
+  orbit, the entry seen from afar, the ground track), the Cesium-based viewer planned for later is the better
+  tool; the replay logs are its input too.
 - **One vehicle at a time.** Separated stages, the fairing halves and the spent kick stage simply disappear: the
   native-FDM stream carries one vehicle. Showing them tumble away would need FlightGear's multiplayer or AI objects,
   fed with their own trajectories (which launchsim does not compute yet).
