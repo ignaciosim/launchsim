@@ -142,6 +142,29 @@ MASS = sum(m for _, m in MASS_BUDGET)       # 210 kg
 OMS_PROP = MASS_BUDGET[-1][1]
 I_SP = (13.0, 48.0, 55.0)                   # roll, pitch, yaw about the CG [kg m^2] (ASSUMED: box estimates)
 
+# Reaction control: 12 x 5 N jets in two aft pods (ASSUMED layout, Shuttle-like aft pods; no forward jets on a vehicle
+# this small). Each pod: 2 up-firing, 2 down-firing, 2 outboard-firing, so every axis has two jets per sense (one can
+# fail). Entries: name, position [m] (structural axes: x aft from the nose, y right, z up), unit FORCE direction (the
+# exhaust leaves the opposite way).
+RCS_F = 5.0
+RCS_POD_X, RCS_POD_Y = 1.89, 0.36
+RCS_JETS = []
+for _side, _sg in (("R", 1.0), ("L", -1.0)):
+	for _k, _dx in enumerate((-0.03, 0.03)):
+		RCS_JETS.append(("%s-U%d" % (_side, _k + 1), (RCS_POD_X + _dx, _sg * RCS_POD_Y, -0.06), (0.0, 0.0, 1.0)))     # fires down: force up
+		RCS_JETS.append(("%s-D%d" % (_side, _k + 1), (RCS_POD_X + _dx, _sg * RCS_POD_Y, 0.04), (0.0, 0.0, -1.0)))     # fires up: force down
+		RCS_JETS.append(("%s-S%d" % (_side, _k + 1), (RCS_POD_X + _dx, _sg * (RCS_POD_Y + 0.05), -0.01), (0.0, -_sg, 0.0)))  # fires outboard
+
+
+def rcs_torques():
+	"""per jet: force [N] and torque about the CG [N m] in body axes (x forward, y right, z down)"""
+	out = []
+	for name, pos, f in RCS_JETS:
+		r = np.array([-(pos[0] - X_CG), pos[1], -(pos[2] - Z_CG)])      # structural -> body axes
+		F = RCS_F * np.array([-f[0], f[1], -f[2]])
+		out.append((name, F, np.cross(r, F)))
+	return out
+
 
 def section(s):
 	"""body half-width, bottom and top heights [m] at s = x / LENGTH (0 nose .. 1 base)"""

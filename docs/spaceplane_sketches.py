@@ -11,6 +11,8 @@ spaceplane_modes.png      the linear modes vs airspeed: the lightly damped fast 
 spaceplane_avionics.png   the avionics architecture drawn around the heat shield: inside, through the skin, when each unit works
 spaceplane_avionics_phases.png  which sensors, links and effectors work from orbit to the stop, with the heating and blackout
 spaceplane_avionics_layout.png  3D: where each unit sits, against the estimated entry temperatures
+spaceplane_surfaces.png   3D: the seven control surfaces, their signs and mixing, effectiveness subsonic and hypersonic
+spaceplane_rcs.png        3D: the 12 reaction jets, which way each pushes, and which jets make which moment
 """
 import math
 import os
@@ -667,6 +669,190 @@ def chart_avionics_phases(path):
 	plt.close(fig)
 
 
+def _surf_eff(mach, alphas, tabs):
+	"""control derivatives per degree from 5-deg finite differences of the full model (speedbrake 10 deg as base)"""
+	base = {"bfll": 10.0, "bflr": 10.0, "bful": -10.0, "bfur": -10.0}
+	cases = {"elevons, pitch (Cm)": ({"wfl": 5, "wfr": 5}, 4), "lower body flaps, pitch (Cm)": ({"bfll": 15, "bflr": 15}, 4),
+	         "ailerons, roll (Cl)": ({"wfl": 5, "wfr": -5}, 3), "ailerons, adverse yaw (Cn)": ({"wfl": 5, "wfr": -5}, 5),
+	         "differential flaps, roll (Cl)": ({"bfll": 12.5, "bful": -7.5, "bflr": 7.5, "bfur": -12.5}, 3),
+	         "rudder, yaw (Cn)": ({"rud": 5}, 5)}
+	out = {}
+	for name, (d, k) in cases.items():
+		v = []
+		for a in alphas:
+			c0 = sp.coeffs(a, 0.0, dict(base), mach, tabs=tabs)
+			dd = dict(base)
+			dd.update(d)
+			c1 = sp.coeffs(a, 0.0, dd, mach, tabs=tabs)
+			v.append((c1[k] - c0[k]) / 5.0)
+		out[name] = np.array(v)
+	return out
+
+
+def sketch_surfaces(path):
+	"""the seven surfaces, their sign conventions and mixing, and what each does in the two regimes"""
+	tabs = sp.hypersonic_tables()
+	fig = plt.figure(figsize=(16, 11), dpi=105)
+	ax = fig.add_axes([0.0, 0.46, 0.5, 0.54], projection="3d")
+	lims = ((-0.05, 2.25), (-0.85, 0.85), (-0.5, 0.5))
+	for f, l in zip((ax.set_xlim, ax.set_ylim, ax.set_zlim), lims):
+		f(*l)
+	ax.set_box_aspect([l[1] - l[0] for l in lims], zoom=1.3)
+	ax.view_init(elev=22, azim=-128)
+	ax.set_proj_type("ortho")
+	ax.set_axis_off()
+	defl = {"wfl": 15.0, "wfr": -15.0, "bfll": 20.0, "bflr": 20.0, "bful": -20.0, "bfur": -20.0, "rud": 15.0}
+	cols = {"fin": "#d8e6f5", "flap": BLUE, "bflr": ORANGE, "bfll": ORANGE, "bfur": AQUA, "bful": AQUA, "rud": "#8e44ad"}
+	_draw_vehicle(ax, defl=defl, colors=cols, alpha=0.9)
+	tags = []
+	names = {"flap_r": "1 right wing flap (elevon)", "flap_l": "2 left wing flap", "bfur": "3 right upper body flap",
+	         "bful": "4 left upper body flap", "bflr": "5 right lower body flap", "bfll": "6 left lower body flap", "rud": "7 rudder"}
+	for name, c in sp.surfaces(defl):
+		if name in names:
+			cen = np.array(c).mean(0)
+			tags.append((names[name].split()[0], tuple(cen)))
+	for art in list(ax.collections):
+		art.set_clip_on(False)
+	ax.text2D(0.04, 0.92, "Deflected as for the approach: speedbrake open 20 deg, a roll to the left, right rudder",
+	          transform=ax.transAxes, fontsize=10, color=INK, weight="bold")
+	axl = fig.add_axes([0.52, 0.55, 0.46, 0.40])
+	axl.set_axis_off()
+	axl.set_xlim(0, 1)
+	axl.set_ylim(0, 1)
+	rows = [("", "range", "positive", "pitch de", "roll da", "brake sb", "roll ddf", "yaw dr"),
+	        ("1 wing flap R  wfr", "+-30", "trailing edge down", "+1", "-1", "", "", ""),
+	        ("2 wing flap L  wfl", "+-30", "trailing edge down", "+1", "+1", "", "", ""),
+	        ("3 upper flap R  bfur", "-30..0", "up (negative)", "", "", "-1", "-1/2", ""),
+	        ("4 upper flap L  bful", "-30..0", "up (negative)", "", "", "-1", "+1/2", ""),
+	        ("5 lower flap R  bflr", "0..30", "down", "", "", "+1", "-1/2", ""),
+	        ("6 lower flap L  bfll", "0..30", "down", "", "", "+1", "+1/2", ""),
+	        ("7 rudder  rud", "+-30", "trailing edge left", "", "", "", "", "+1")]
+	xs = (0.0, 0.24, 0.32, 0.52, 0.62, 0.74, 0.86, 0.96)
+	for i, r in enumerate(rows):
+		y = 0.95 - i * 0.085
+		for j, (x, t) in enumerate(zip(xs, r)):
+			axl.text(x, y, t, fontsize=8.6 if i else 8.4, color=INK if (i == 0 or j < 3) else BLUE, weight="bold" if i == 0 else None,
+			         ha="left" if j < 3 else "center")
+		if i == 0:
+			axl.plot([0, 1], [y - 0.03, y - 0.03], color=STRUCT, lw=0.8)
+	axl.text(0.0, 0.2, "How the flight software's five commands become seven surface deflections (each column is one command;\n"
+	         "the numbers multiply it). Elevator and aileron share the wing flaps: wfl = de + da, wfr = de - da. The body flaps\n"
+	         "open symmetrically as a speedbrake (the upper ones only go up, the lower ones only down); split unevenly, left\n"
+	         "against right, they roll the vehicle, but only while the speedbrake is open: |ddf| <= 2 min(sb, 30 - sb).\n"
+	         "Pitch trim at hypersonic speed comes from the lower flaps, which also take the most heat.",
+	         fontsize=8.6, color=INK2, va="top")
+	al_s = np.arange(0, 26, 1.0)
+	al_h = np.arange(10, 46, 1.0)
+	sub = _surf_eff(0.4, al_s, tabs)
+	hyp = _surf_eff(10.0, al_h, tabs)
+	pal = {"elevons, pitch (Cm)": BLUE, "lower body flaps, pitch (Cm)": ORANGE, "ailerons, roll (Cl)": INK,
+	       "ailerons, adverse yaw (Cn)": INK2, "differential flaps, roll (Cl)": AQUA, "rudder, yaw (Cn)": "#8e44ad"}
+	for k, (data, al, title) in enumerate(((sub, al_s, "Subsonic (Mach 0.4, the HL-20 wind-tunnel data)"),
+	                                      (hyp, al_h, "Hypersonic (Mach 10, Newtonian on the mesh)"))):
+		a = fig.add_axes([0.06 + 0.48 * k, 0.04, 0.42, 0.31])
+		for name, v in data.items():
+			a.plot(al, v * 1000, color=pal[name], lw=2, ls="--" if "adverse" in name else "-", label=name)
+		a.axhline(0, color=STRUCT, lw=0.8)
+		a.set_title(title, fontsize=10, color=INK, loc="left")
+		a.set_xlabel("angle of attack [deg]", fontsize=9, color=INK2)
+		a.set_ylabel("effectiveness [1/1000 per deg]", fontsize=9, color=INK2)
+		_style(a)
+		if k == 0:
+			h, l = a.get_legend_handles_labels()
+			fig.legend(h, l, frameon=False, fontsize=9, ncol=3, loc="lower left", bbox_to_anchor=(0.06, 0.45))
+		if k == 1:
+			a.axvspan(20, 40, color=ORANGE, alpha=0.06, lw=0)
+			a.text(30, a.get_ylim()[1] * 0.9, "entry alpha", ha="center", fontsize=8.5, color=INK2)
+	fig.text(0.06, 0.40, "What each surface does, per degree of its command, in the model's body axes. For the ailerons, a yaw "
+	         "of the opposite sign to the roll is adverse yaw. Subsonic: the ailerons yaw the vehicle the wrong way almost as much as they roll it,\n"
+	         "the differential flaps roll it cleanly. Hypersonic: the rudder fades to nothing at entry alpha (it is in the body's "
+	         "shadow) and the elevons lose most of their pitch power; the lower body flaps and the jets carry the vehicle.",
+	         fontsize=8.6, color=INK2)
+	_place_tags(fig, ax, tags)
+	fig.savefig(path, dpi=105, bbox_inches="tight")
+	plt.close(fig)
+
+
+def sketch_rcs(path):
+	"""the 12 jets: where they are, which way they push, and which jets make which moment"""
+	J = sp.rcs_torques()
+	fig = plt.figure(figsize=(16, 10.5), dpi=105)
+	views = (((22, -125), "From behind and above: the two aft pods"), ((8, -168), "From behind: the up, down and outboard jets"))
+	for k, ((elev, azim), title) in enumerate(views):
+		ax = fig.add_axes([0.0 + 0.5 * k, 0.45, 0.5, 0.55], projection="3d")
+		if k == 0:
+			lims = ((-0.05, 2.25), (-0.85, 0.85), (-0.5, 0.5))
+			zoom = 1.3
+		else:
+			lims = ((1.3, 2.3), (-0.55, 0.55), (-0.35, 0.35))
+			zoom = 1.6
+		for f, l in zip((ax.set_xlim, ax.set_ylim, ax.set_zlim), lims):
+			f(*l)
+		ax.set_box_aspect([l[1] - l[0] for l in lims], zoom=zoom)
+		ax.view_init(elev=elev, azim=azim)
+		ax.set_proj_type("ortho")
+		ax.set_axis_off()
+		_draw_vehicle(ax, colors={"fin": "#eeeeee", "flap": "#cfcfcf", "bflr": "#cfcfcf", "bfll": "#cfcfcf", "bfur": "#cfcfcf",
+		                          "bful": "#cfcfcf", "rud": "#cfcfcf"}, alpha=0.35 if k else 0.6)
+		for y in (sp.RCS_POD_Y, -sp.RCS_POD_Y):
+			_cuboid(ax, 1.84, 1.95, y - 0.05, y + 0.05, -0.07, 0.05, "#9aa5b1", INK2, alpha=0.8)
+		L = 0.30 if k == 0 else 0.20
+		for name, pos, f in sp.RCS_JETS:
+			c = BLUE if "-U" in name else (ORANGE if "-D" in name else AQUA)
+			p = np.array(pos)
+			ax.quiver(*p, *(L * np.array(f)), color=c, lw=2.6, arrow_length_ratio=0.3)
+			ax.quiver(*p, *(-0.5 * L * np.array(f)), color=STRUCT, lw=1.0, arrow_length_ratio=0.0)   # the plume
+		ax.scatter([sp.X_CG], [0], [0], color=RED, s=30, depthshade=False)
+		for art in list(ax.collections):
+			art.set_clip_on(False)
+		ax.text2D(0.04, 0.92, title, transform=ax.transAxes, fontsize=10, color=INK, weight="bold")
+		if k == 0:
+			for j, (c, t) in enumerate(((BLUE, "force up (jet fires down)"), (ORANGE, "force down (jet fires up)"),
+			                            (AQUA, "force inboard (jet fires outboard)"), (STRUCT, "plume"), (RED, "centre of gravity"))):
+				ax.text2D(0.04, 0.84 - 0.045 * j, "\u25a0 " + t, transform=ax.transAxes, fontsize=9, color=c)
+	# the jet table
+	axt = fig.add_axes([0.03, 0.03, 0.55, 0.38])
+	axt.set_axis_off()
+	axt.set_xlim(0, 1)
+	axt.set_ylim(0, 1)
+	hdr = ("jet", "where", "pushes", "roll [N m]", "pitch [N m]", "yaw [N m]")
+	xs = (0.0, 0.1, 0.36, 0.56, 0.72, 0.88)
+	for j, t in enumerate(hdr):
+		axt.text(xs[j], 0.97, t, fontsize=8.8, weight="bold", color=INK, ha="left" if j < 3 else "center")
+	axt.plot([0, 1], [0.94, 0.94], color=STRUCT, lw=0.8)
+	where = {"U": "pod, bottom", "D": "pod, top", "S": "pod, outboard face"}
+	push = {"U": "up", "D": "down", "S": "inboard (fires outboard)"}
+	for i, (name, F, T) in enumerate(J):
+		y = 0.89 - i * 0.07
+		kind = name.split("-")[1][0]
+		c = BLUE if kind == "U" else (ORANGE if kind == "D" else AQUA)
+		axt.text(xs[0], y, name, fontsize=8.6, color=c, weight="bold")
+		axt.text(xs[1], y, ("right " if name[0] == "R" else "left ") + where[kind], fontsize=8.4, color=INK)
+		axt.text(xs[2], y, push[kind], fontsize=8.4, color=INK)
+		for j, v in enumerate(T):
+			axt.text(xs[3 + j], y, "%+.1f" % v if abs(v) > 0.06 else "-", fontsize=8.6, color=INK, ha="center")
+	axn = fig.add_axes([0.61, 0.03, 0.37, 0.38])
+	axn.set_axis_off()
+	txt = ("12 x 5 N, two aft pods %.2f m behind the CG, %.2f m either side." % (sp.RCS_POD_X - sp.X_CG, sp.RCS_POD_Y) + " Every axis has two\n"
+	       "jets per sense, so one failed jet costs half the authority, not the axis.\n\n"
+	       "Which jets for which moment:\n"
+	       "  pitch up:    R-D + L-D (4.2 N m per jet)      pitch down: R-U + L-U\n"
+	       "  roll right:  R-D + L-U (1.8 N m per jet)       roll left:  R-U + L-D\n"
+	       "               (their pitch cancels; roll is the weakest axis: short lever)\n"
+	       "  yaw right:   R-S (4.2 N m)                     yaw left:   L-S\n\n"
+	       "Accelerations with two jets firing: roll 0.28, pitch 0.18, yaw 0.15 rad/s^2\n"
+	       "(Ixx 13, Iyy 48, Izz 55 kg m^2): a 90 deg yaw turn in about 6.5 s.\n\n"
+	       "Why aft pods only: the nose cap is the hottest part of the vehicle (13.6) and has\n"
+	       "no room; aft jets fire across the slower, cooler flow behind the body. The price:\n"
+	       "every jet also pushes the vehicle sideways or up a little (no pure rotation),\n"
+	       "harmless for attitude control. Jet selection would reuse fsw/lv_rcs.c (6.13).\n"
+	       "In entry the jets blend out as the surfaces take over: roll first, yaw last (13.6).\n"
+	       "An assumed layout: the jets are sized and placed, not yet flown.")
+	axn.text(0.0, 1.0, txt, fontsize=8.6, color=INK, va="top", family="monospace")
+	fig.savefig(path, dpi=105, bbox_inches="tight")
+	plt.close(fig)
+
+
 def main():
 	out = HERE
 	chart_chain(os.path.join(out, "spaceplane_chain.png"))
@@ -677,6 +863,8 @@ def main():
 	chart_avionics(os.path.join(out, "spaceplane_avionics.png"))
 	sketch_avionics_layout(os.path.join(out, "spaceplane_avionics_layout.png"))
 	chart_avionics_phases(os.path.join(out, "spaceplane_avionics_phases.png"))
+	sketch_surfaces(os.path.join(out, "spaceplane_surfaces.png"))
+	sketch_rcs(os.path.join(out, "spaceplane_rcs.png"))
 
 
 if __name__ == "__main__":
