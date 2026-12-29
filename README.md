@@ -2901,57 +2901,123 @@ lateral phugoid applies to the real vehicle as much as to the simulation.
 
 ### 13.6 The avionics architecture
 
-![Avionics architecture](docs/spaceplane_avionics.png)
+A launcher's avionics live a few minutes in a benign box under a fairing. This vehicle's have to survive and keep
+working through **entry**: about 20 minutes inside a plasma sheath, with the nose at ~2100 K, no radio, no way of
+stopping to think, and a sensor set that changes every few minutes. Most of the architecture follows from that, so this
+section starts with the entry environment and works inwards.
 
-*The avionics: sensors (blue), the two flight control computers (orange), actuators (green), power and radio. The
-pattern is the launcher's (chapter 6); what changes is the phases it must serve and the failure tolerance each
-phase needs.*
+**The entry environment, estimated.** The entry is not flown yet (that is a later step), but a first estimate is
+enough to place the avionics. `sp.entry_environment()` assumes an equilibrium glide at α 30: lift plus the centrifugal
+term balances weight. It applies the Sutton–Graves stagnation-point formula at the nose cap (radius 0.10 m) and a
+swept-cylinder version at the fin leading edges (radius 15 mm, 50° sweep). Each heat flux is turned into the
+radiative-equilibrium temperature the surface would reach. Expect accuracy within about 30 %. The small vehicle has a
+low wing loading (~1.3 kPa), so it glides high and slows down early:
 
-**What each phase needs.** The spaceplane is three vehicles in one, and the avionics must serve all three:
+| | Estimate | Consequence |
+|---|---|---|
+| Peak heat flux at the nose | ~95 W/cm² at 6.4 km/s, 74 km | ~2100 K: beyond silica tiles (~1530 K). Nose cap and fin leading edges in C/SiC-class material. |
+| Windward belly | ~1300 K | Tiles or ablator |
+| Leeward top and sides | < 1000 K | Blankets |
+| Plasma blackout | ~90 to ~45 km, ~10 min | No telemetry, no commands: the entry must be fully autonomous |
+| Mach 5, where air data starts | ~45 km | Above this, nothing but the IMUs measures the flight |
+| Dynamic pressure | 0.1 kPa at entry interface, ~1 kPa at peak heating, ~2.5 kPa by Mach 3 | Sets when each surface starts to work and each jet can stop |
 
-| Phase | What it is like | Sensing | Actuation | Failure tolerance |
-|---|---|---|---|---|
-| Launch | Cargo | Monitoring only; navigation initialised from the launcher | None | Launcher's |
-| Orbit | A satellite | IMU + star tracker (stellar-inertial, as chapter 6) | RCS jets, orbital engine | Fail-safe: stop, hold a safe attitude, wait for the ground |
-| Deorbit, entry | A capsule with wings | IMU (navigation coasts through the plasma blackout); air data below Mach ~5 | Jets, then surfaces as q̄ grows | Fail-operational: there is no stopping |
-| TAEM, landing | A glider | IMU, air data, landing aid (angle and range to the runway), radar altimeters | Surfaces, speedbrake, gear | Fail-operational |
-| Rollout | A car | Wheel speed, weight on wheels, landing aid | Brakes, nose-wheel steering | Fail-operational until stopped |
+![The avionics architecture, drawn around the heat shield](docs/spaceplane_avionics.png)
 
-The step from **fail-safe** to **fail-operational** is the heart of it. A satellite or a launcher in coast has a
-safe state: stop, point the arrays at the Sun, wait for the ground to diagnose. A vehicle in entry or on final
-approach has none: whatever fails, it must keep flying long enough to land. That drives the redundancy:
-- **Flight control computers:** two, each a self-checking pair. Each has a command lane and a monitor lane on
-  separate processors, which compare outputs and shut the computer down on disagreement. A failed computer takes
-  itself out, and the other, running the same software in hot standby, continues. Two self-checking computers
-  tolerate one computer failure; the Shuttle used four plus a backup for a crewed vehicle, a demonstrator needs
-  fewer.
-- **IMUs:** three, voted as on the launcher (6.9–6.12). Two units can detect a disagreement but not tell which is
-  wrong.
-- **Air data:** a flush air data system, a ring of pressure ports in the nose cap. Angle of attack, sideslip and
-  dynamic pressure are inferred from the pressure pattern. It survives entry heating, unlike a probe, and has flown
-  on the X-33 and X-43 designs and on Mars entry vehicles. It is usable from about Mach 5 down.
-- **Height and runway position:**
-  - Two radar altimeters for the flare and touchdown, cross-checked against the landing aid's height.
-  - A landing-aid receiver that measures angles and range to transmitters at the runway, like the Shuttle's
-    microwave scanning beam landing system (MSBLS).
-  - Satellite navigation (GNSS) would replace much of this and is what modern vehicles use; it is not in launchsim,
-    and adding it is a decision for later.
-- **Actuators:** electromechanical, each with two motors on one output (dual-redundant drive). No hydraulics in a
-  vehicle this size.
+*The architecture drawn around the heat shield (dashed red). Inside: the computers, IMUs and battery, kept cool.
+Astride the line: every unit that needs an opening in the heat shield. Every unit sits on both buses. Each box says
+when the unit works.*
 
-**The data bus and timing.** All units sit on a dual-redundant command/response bus (MIL-STD-1553B class). The
-computers run the control loops at a fixed rate (the launcher's 60 Hz; the landing laws may need 100 Hz),
-synchronised to the bus schedule. Power comes from a Li-ion battery through solid-state switches; with no solar
-arrays the orbit phase is limited to hours or a couple of days, enough for a demonstrator.
+**What entry does to the avionics, one effect at a time:**
+
+1. **Heat, and where it goes.** The avionics sit in an insulated bay in the middle of the vehicle, under the coolest
+   skin, and must stay below ~60 °C. Even so, the hottest moment inside comes **after landing**. Heat absorbed by the
+   heat shield keeps soaking inwards for up to an hour, and the structure peaks then. The Shuttle had ground cooling
+   connected on the runway for this reason. With no cooling loop at this size, the design relies on thermal mass,
+   insulation, and switching off what is not needed once the vehicle has stopped.
+2. **Every opening in the heat shield is a design problem.** Sensors have to see out; actuators have to move surfaces
+   or vent gas. Each such unit needs a hole, and each hole is a place where hot gas can get in.
+   - Air data: pressure ports drilled through the C/SiC nose cap. This is why a flush system is used rather than a
+     probe, which would burn off.
+   - Radar altimeters and the landing aid: antennas behind RF-transparent windows in the tiles.
+   - Star tracker: a door in the leeward skin, closed before entry.
+   - Gear: doors sealed through entry and opened by springs below 90 m. They are the biggest openings of all; a
+     Shuttle gear door seal was a known risk.
+   - Surface hinges: sealed gaps. Jets: nozzles flush with the skin.
+3. **Blackout makes the vehicle autonomous.** From ~90 to ~45 km the plasma blocks the radio. Nobody on the ground
+   can intervene; the flight software decides everything, and the recorder keeps what telemetry would have sent. There
+   are two S-band antennas. The top one, in the thinner leeward plasma, regains contact first. (The Shuttle shortened
+   its blackout by relaying upwards through data-relay satellites; a demonstrator would not.)
+4. **The sensors change with the phase.** This is the biggest difference from a launcher or a satellite, and it is
+   what the next figure shows. The IMUs are the only sensor working throughout:
+   - **Star tracker:** orbit only. It gives a fresh absolute attitude before the deorbit burn, then its door closes.
+   - **No external position fix at all** from the deorbit burn to the last ~30 km. Navigation is purely inertial for
+     roughly 40 minutes: the burn, the coast to entry interface, and the entry itself. The error accumulated in that
+     time has to fit inside what the energy management (TAEM) can absorb and what the landing aid can capture. This
+     makes the IMU's quality an entry-dispersion parameter, not just a navigation one. (Satellite navigation removes
+     most of this problem and is what modern vehicles carry. It is not in launchsim, and adding it is a decision for
+     later.)
+   - **Flush air data:** from Mach 5. It gives α, β and q̄, which the control law's gain scheduling needs, but no
+     position.
+   - **Landing aid:** angle and range to the runway, in the last ~30 km.
+   - **Radar altimeters:** below ~1.5 km, for the flare.
+5. **The effectors change too.** Above about 0.1 kPa of dynamic pressure the surfaces do nothing, so the vehicle is
+   flown on jets, like a satellite. As q̄ builds, each axis hands over to the surfaces:
+   - roll at ~0.5 kPa, when the wing flaps have the authority;
+   - pitch at ~1 kPa, when the body flaps and elevons trim it;
+   - **yaw last, near Mach 1.** At high α the rudder sits in the body's shadow (13.4), so jets have to provide yaw
+     until α drops and the rudder clears the shadow. The Shuttle flew its yaw jets to Mach 1 for the same reason.
+
+   So the RCS is not only for orbit: it is a flight-control effector through most of entry, and its propellant is sized
+   for that.
+6. **Fail-operational from the deorbit burn.** In orbit the vehicle can stop, hold a safe attitude and wait for the
+   ground (fail-safe). From the deorbit burn on there is no safe state until it stops on the runway. Whatever fails, it
+   must keep flying (fail-operational), and during blackout the ground cannot help.
+
+![Which sensors and effectors work when](docs/spaceplane_avionics_phases.png)
+
+*From orbit to the stop (schematic in time). Top: the estimated nose heat flux and the blackout. Below: when each
+sensor, link and effector is usable. Hatched means present but unusable (the radio in the blackout, the rudder in the
+body's shadow). Dashed outline means not fitted.*
+
+**Redundancy, sized for fail-operational:**
+- **Flight control computers:** two, each a self-checking pair.
+  - Each computer has a command lane and a monitor lane on separate processors. The lanes compare outputs every cycle;
+    on any disagreement the computer takes itself offline.
+  - The other computer runs the same software on the same inputs in hot standby, and takes over within one 60 Hz
+    cycle. A cross-channel link exchanges state and health.
+  - Two self-checking computers survive one computer failure. The Shuttle used four voting computers plus a backup,
+    for a crewed vehicle; a demonstrator can accept less.
+- **Buses:** two (MIL-STD-1553B class), every unit on both. Either computer can fly with either bus.
+- **IMUs:** three, voted as on the launcher (6.9–6.12). With only two, a disagreement can be seen but the wrong unit
+  cannot be identified.
+- **Actuators:** electromechanical, each with two motors on one output, one motor driven by each computer. No
+  hydraulics at this size.
+- **Radar altimeters:** two, cross-checked against the landing aid's height. The other sensors exist singly because
+  each phase has a fallback: before air data is available, the IMU plus a model of the trim α; on final approach, the
+  landing aid's height.
+- **Power:** one Li-ion battery feeding two power buses through solid-state switches. With no solar arrays, the
+  mission lasts hours up to a couple of days, enough for a demonstrator.
+
+![Where the avionics sit](docs/spaceplane_avionics_layout.png)
+
+*Where each unit sits, against the heat. The skin is coloured by its estimated peak temperature and drawn
+transparent. Choices worth noticing:*
+- *The IMUs sit on one stiff plate next to the CG, so lever-arm and flexing errors are smallest.*
+- *The orbital-engine tank sits at the CG, so emptying it does not move the CG.*
+- *The heavy, cool items (battery, computers) sit forward. This helps the static margin of 13.5.*
+- *Everything that sees out (ports, windows, door, antennas) is placed where the heat is lowest that still lets it do
+  its job.*
 
 **What is simulated, and when:**
 
 | Item | Step |
 |---|---|
-| Vehicle, aerodynamics, gear, actuators (rate limit, lag) | 10 (this one) |
-| IMU and air-data models, the approach and landing flight software, the landing aid | Next: approach and landing |
+| Vehicle, aerodynamics, gear, actuators (rate limit, lag) | 10 |
+| The entry environment estimate (`sp.entry_environment`) | 10 |
+| The approach and landing flight software; then IMU, air-data, radar-altimeter and landing-aid models | 11 (next) |
 | Energy management (TAEM) software, the speedbrake | After that |
-| Entry guidance, RCS-to-surface blending, the star tracker in orbit | Entry |
+| Entry guidance, RCS-to-surface blending, the star tracker in orbit, the entry heating along the flown trajectory | Entry |
 | Two computers, voting, failure cases | With the FSW deep dive, once the phases fly |
 
 ### 13.7 The launch to the new orbit

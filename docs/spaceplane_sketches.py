@@ -8,11 +8,14 @@ spaceplane_vehicle.png    3D: the vehicle deployed (surfaces, CG, gear) and fold
 spaceplane_newtonian.png  3D: hypersonic surface pressure (Newtonian) at alpha 25 deg: windward belly, shadowed rudder
 spaceplane_aero.png       the two aerodynamic regimes vs angle of attack: lift, L/D, pitching moment, trim ranges
 spaceplane_modes.png      the linear modes vs airspeed: the lightly damped fast modes, the lateral phugoid going unstable
-spaceplane_avionics.png   the avionics architecture: sensors, flight computers, actuators, power, links, by phase
+spaceplane_avionics.png   the avionics architecture drawn around the heat shield: inside, through the skin, when each unit works
+spaceplane_avionics_phases.png  which sensors, links and effectors work from orbit to the stop, with the heating and blackout
+spaceplane_avionics_layout.png  3D: where each unit sits, against the estimated entry temperatures
 """
 import math
 import os
 import sys
+import textwrap
 
 import matplotlib
 matplotlib.use("Agg")
@@ -279,43 +282,388 @@ def _arr(ax, a, b, color=INK2, ls="-"):
 
 
 def chart_avionics(path):
-	fig, ax = plt.subplots(figsize=(15, 8.4), dpi=110)
+	"""the architecture drawn around the heat shield: what lives inside, what must pass through the skin, and when each works"""
+	fig, ax = plt.subplots(figsize=(16, 9.6), dpi=105)
 	ax.set_axis_off()
 	ax.set_xlim(0, 1)
 	ax.set_ylim(0, 1)
-	sens = [("3 x IMU (fibre-optic gyros, accelero-\nmeters), voted as on the launcher", 0.86),
-	        ("star tracker (top hatch):\norbit, deorbit attitude", 0.76),
-	        ("flush air data (pressure ports\nin the nose cap): below M 5", 0.66),
-	        ("2 x radar altimeter (cross-checked\nwith the landing aid): flare, touchdown", 0.56),
-	        ("landing-aid receiver (MLS-like\nangle + range from the runway)", 0.46),
-	        ("wheel speed, weight-on-wheels,\nsurface position sensors", 0.36)]
-	for t, y in sens:
-		_box(ax, 0.01, y - 0.035, 0.22, 0.07, t, fc="#eaf3fc", ec=BLUE)
-		_arr(ax, (0.23, y), (0.33, 0.62 if y > 0.6 else 0.58), BLUE)
-	_box(ax, 0.33, 0.66, 0.26, 0.12, "flight control computer A\n(command + monitor lanes)\nmode manager, navigation,\nguidance, control, FDIR", fc="#fdf0e8", ec=ORANGE, fs=8.5)
-	_box(ax, 0.33, 0.47, 0.26, 0.12, "flight control computer B\n(hot standby, same software)\ncross-channel data link\nwith A", fc="#fdf0e8", ec=ORANGE, fs=8.5)
-	_arr(ax, (0.46, 0.66), (0.46, 0.59), ORANGE)
-	_arr(ax, (0.47, 0.59), (0.47, 0.66), ORANGE)
-	ax.text(0.465, 0.80, "dual redundant data bus (MIL-STD-1553B class) to every unit", ha="center", fontsize=8.5, color=INK2)
-	acts = [("7 x surface actuator\n(electromechanical, dual motor)\nwing flaps, body flaps, rudder", 0.86),
-	        ("12 x RCS thruster valves\n(5 N): orbit, entry until\nthe flaps take over", 0.75),
-	        ("orbital engine valves\n(150 N): circularise, deorbit", 0.64),
-	        ("fin deploy motors + latches;\nseparation release", 0.53),
-	        ("landing gear: uplock release\n(spring + gravity, no retraction);\nelectric brakes, nose-wheel steering", 0.40)]
-	for t, y in acts:
-		_box(ax, 0.70, y - 0.04, 0.24, 0.08, t, fc="#e8f8f3", ec=AQUA)
-		_arr(ax, (0.59, 0.6), (0.70, y), AQUA)
-	_box(ax, 0.33, 0.24, 0.26, 0.09, "power: Li-ion battery (no solar:\na mission of hours to ~2 days),\npower distribution with\nsolid-state switches", fs=8.2)
-	_box(ax, 0.70, 0.18, 0.24, 0.10, "S-band telemetry and command\n(antennas top and bottom);\nblackout in the plasma,\nso entry is fully autonomous", fs=8.2)
-	_box(ax, 0.01, 0.16, 0.22, 0.12, "the launcher (until separation):\npower, telemetry pass-through,\nnavigation state hand-over\n(chapters 5-6)", fs=8.2)
-	_arr(ax, (0.23, 0.22), (0.33, 0.5), INK2, "--")
-	_arr(ax, (0.59, 0.53), (0.70, 0.23), INK2)
-	_arr(ax, (0.46, 0.33), (0.46, 0.47), INK2)
-	ax.text(0.01, 0.06, "Blue: sensors. Orange: computers and software. Green: actuators. The FCCs are the same pattern as the launcher's "
-	        "(chapter 6) with one difference: landing on a runway has no safe state to fall back to, so the critical\n"
-	        "phases need the system to keep flying after any single failure (fail-operational), where an orbiting vehicle can "
-	        "stop and wait for the ground (fail-safe). Not all of this is simulated yet: see 13.6.", fontsize=8.5, color=INK2)
-	fig.savefig(path, dpi=110, bbox_inches="tight")
+	XL, XR = 0.205, 0.795                                    # the skin, left (sensors) and right (effectors)
+	for x in (XL, XR):
+		ax.plot([x, x], [0.06, 0.93], color=HOT, lw=2.2, ls=(0, (6, 3)), zorder=0)
+	ax.text(XL - 0.005, 0.955, "skin + heat shield", color=HOT, fontsize=9, ha="right", weight="bold")
+	ax.text(XR + 0.005, 0.955, "skin + heat shield", color=HOT, fontsize=9, ha="left", weight="bold")
+	ax.text(0.5, 0.955, "inside: insulated structure, avionics kept below ~60 C (the heat soaks in for an hour after landing)",
+	        ha="center", fontsize=9, color=INK)
+	ax.text(0.01, 0.5, "outside in entry:\nplasma at up to\n~2100 K (nose cap)\n~1300 K (belly)\n\nno radio from\n~90 to ~45 km", fontsize=8.6,
+	        color=HOT, va="center")
+	# the two buses
+	BA, BB = (0.33, 0.345), (0.655, 0.67)
+	ax.plot([BA[0], BA[0], BB[1], BB[1]], [0.10, 0.905, 0.905, 0.10], color="#5b6b7b", lw=1.6, zorder=1)
+	ax.plot([BA[1], BA[1], BB[0], BB[0]], [0.10, 0.885, 0.885, 0.10], color="#a3afbb", lw=1.6, zorder=1)
+	ax.text(0.5, 0.913, "bus A", fontsize=8.4, color="#5b6b7b", ha="center")
+	ax.text(0.5, 0.862, "bus B  (dual-redundant command/response bus, MIL-STD-1553B class: every unit on both)", fontsize=8.4,
+	        color="#7b8794", ha="center")
+
+	def stub(y, side):
+		xs = BA if side == "L" else BB
+		x0 = 0.30 if side == "L" else 0.70
+		for x, c in zip(xs, ("#5b6b7b", "#a3afbb")):
+			ax.plot([x0, x], [y, y], color=c, lw=1.0, zorder=1)
+			ax.scatter([x], [y], s=10, color=c, zorder=2)
+
+	sens = [("star tracker", "behind a door: closed before entry", "orbit, deorbit"),
+	        ("flush air data", "9 pressure ports in the C/SiC nose cap", "below M 5"),
+	        ("landing-aid receiver", "angle + range to the runway; RF window", "last ~30 km"),
+	        ("2 x radar altimeter", "RF-transparent tile windows", "below ~1.5 km"),
+	        ("wheel speed, weight on wheels", "in the gear wells, doors sealed in entry", "on the runway"),
+	        ("satellite navigation", "not fitted (a later decision)", "")]
+	for k, (t, sub, use) in enumerate(sens):
+		y = 0.80 - k * 0.125
+		dashed = t.startswith("satellite")
+		from matplotlib.patches import FancyBboxPatch
+		ax.add_patch(FancyBboxPatch((0.115, y - 0.042), 0.185, 0.084, boxstyle="round,pad=0.004,rounding_size=0.01",
+		                            fc="white" if dashed else "#eaf3fc", ec=STRUCT if dashed else BLUE, lw=1.1, ls="--" if dashed else "-"))
+		ax.text(0.2075, y + 0.018, t, ha="center", fontsize=8.8, color=INK2 if dashed else INK, weight="bold")
+		ax.text(0.2075, y - 0.006, sub, ha="center", fontsize=7.8, color=INK2)
+		if use:
+			ax.text(0.2075, y - 0.029, "works: " + use, ha="center", fontsize=7.8, color=BLUE)
+			stub(y, "L")
+	# inside
+	_box(ax, 0.40, 0.66, 0.20, 0.15, "flight control computer A\ncommand lane + monitor lane:\na disagreement takes A offline\n"
+	     "mode manager, navigation,\nguidance, control, FDIR, recorder", fc="#fdf0e8", ec=ORANGE, fs=8.2)
+	_box(ax, 0.40, 0.46, 0.20, 0.15, "flight control computer B\nthe same, in hot standby:\nsame inputs, same software,\n"
+	     "outputs ready to take over\nwithin one 60 Hz cycle", fc="#fdf0e8", ec=ORANGE, fs=8.2)
+	ax.annotate("", xy=(0.47, 0.61), xytext=(0.47, 0.66), arrowprops=dict(arrowstyle="<|-|>", color=ORANGE, lw=1.2))
+	ax.text(0.478, 0.635, "cross-channel link: state, health", fontsize=7.6, color=ORANGE, va="center")
+	_box(ax, 0.40, 0.29, 0.20, 0.11, "3 x IMU on one plate at the CG\nthe only sensor that works\nthroughout: voted, as on the launcher",
+	     fc="#eaf3fc", ec=BLUE, fs=8.2)
+	_box(ax, 0.40, 0.12, 0.20, 0.11, "Li-ion battery, two power buses,\nsolid-state switches; hours to\n~2 days of mission (no solar)", fs=8.2)
+	for y in (0.735, 0.535, 0.345):
+		ax.plot([BA[1], 0.40], [y, y], color="#a3afbb", lw=1.0)
+		ax.plot([0.60, BB[0]], [y, y], color="#a3afbb", lw=1.0)
+	acts = [("7 x surface actuator", "electromechanical, 2 motors each,\none per computer", "from the first air"),
+	        ("12 x RCS jet valves", "nozzles flush with the skin, 2 aft pods", "orbit to ~M 1 (yaw)"),
+	        ("orbital engine", "150 N, nozzle in the base", "circularise, deorbit"),
+	        ("gear: uplocks, brakes, steering", "doors: the biggest heat-shield openings", "below 90 m, runway"),
+	        ("fin deploy, separation", "latches, pyros / motors", "once, in orbit"),
+	        ("2 x S-band transponder", "antennas top and bottom", "except in the blackout")]
+	for k, (t, sub, use) in enumerate(acts):
+		y = 0.80 - k * 0.125
+		col, ec = ("#e8f8f3", AQUA) if k < 5 else ("white", INK2)
+		from matplotlib.patches import FancyBboxPatch
+		ax.add_patch(FancyBboxPatch((0.70, y - 0.042), 0.19, 0.084, boxstyle="round,pad=0.004,rounding_size=0.01", fc=col, ec=ec, lw=1.1))
+		ax.text(0.795, y + 0.018, t, ha="center", fontsize=8.8, color=INK, weight="bold")
+		ax.text(0.795, y - 0.008, sub, ha="center", va="center", fontsize=7.6, color=INK2, linespacing=1.0)
+		ax.text(0.795, y - 0.034, "works: " + use, ha="center", fontsize=7.8, color=AQUA if k < 5 else INK2)
+		stub(y, "R")
+	ax.text(0.905, 0.5, "outside: the hot\nsurfaces (lower\nflaps ~1300 K),\nnozzles, doors,\nantennas", fontsize=8.6, color=HOT, va="center")
+	ax.text(0.01, 0.015, "Blue: sensors. Orange: computers. Green: actuators. Every unit talks on both buses; either computer can fly "
+	        "with either bus. What crosses the dashed red line is a hole in the heat shield and is designed around entry: ports, windows,\n"
+	        "doors, seals. Fail-safe in orbit, fail-operational from the deorbit burn to the stop (13.6). The phase-by-phase view is the "
+	        "next figure; where the units sit is the one after.", fontsize=8.6, color=INK2)
+	fig.savefig(path, dpi=105, bbox_inches="tight")
+	plt.close(fig)
+
+
+HOT, WARM, COOL = "#d64541", "#f39c5a", "#e6e1d3"     # thermal-protection zones: >1600 K, 1000-1600 K, <1000 K
+
+
+def _cuboid(ax, x0, x1, y0, y1, z0, z1, fc, ec=INK2, alpha=0.9, lw=0.5):
+	v = np.array([[x, y, z] for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)])
+	f = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]]
+	ax.add_collection3d(Poly3DCollection([v[i] for i in f], facecolor=fc, edgecolor=ec, lw=lw, alpha=alpha))
+
+
+def _skin_point(xf, phi):
+	y, z = sp._ring(np.array([xf]), np.array([phi]))
+	return np.array([xf * sp.LENGTH, y[0], z[0]])
+
+
+def _zone_skin(ax, alpha):
+	q = np.array(_body_quads(44, 56))
+	n = np.cross(q[:, 2] - q[:, 0], q[:, 3] - q[:, 1])
+	n = n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+	cx = q[:, :, 0].mean(1)
+	col = np.where(cx < 0.13, HOT, np.where(n[:, 2] < -0.35, WARM, COOL))
+	ax.add_collection3d(Poly3DCollection(list(q), facecolors=list(col), edgecolor="none", alpha=alpha))
+	for name, c in sp.surfaces():
+		c = np.array(c)
+		fc = WARM if name.startswith("bfl") else COOL
+		ax.add_collection3d(Poly3DCollection([c], facecolor=fc, edgecolor=INK2, lw=0.4, alpha=min(1.0, alpha + 0.35)))
+		if name.startswith("fin"):
+			ax.plot(*np.array([c[0], c[3]]).T, color=HOT, lw=3.5, solid_capstyle="round")
+
+
+# the units: number, name, where (body axes, m: x aft from the nose, y right, z up), how drawn
+UNITS = [
+	(1, "flush air data: 9 ports in the nose cap, tubes to transducers inside (alpha, beta, qbar below M 5)", "fads"),
+	(2, "landing-aid antenna (angle + range to the runway transmitters), RF window in the belly tiles", (0.34, 0.0, -0.16)),
+	(3, "2 x radar altimeter antennas behind RF-transparent tile windows: flare, touchdown", "ralt"),
+	(4, "gear doors (nose, 2 main): the biggest holes in the heat shield; sealed, opened by spring below 90 m", "gear"),
+	(5, "insulated avionics bay: the two flight computers, power distribution, recorders; kept < 60 C by mass and insulation", "bay"),
+	(6, "3 x IMU on one stiff plate next to the CG (least lever-arm error, least flexing)", "imu"),
+	(7, "Li-ion battery: the only power after separation (no solar arrays)", "batt"),
+	(8, "star tracker behind a door in the leeward skin: closed before entry, never sees the plasma", (0.80, 0.0, 0.23)),
+	(9, "S-band antennas, top and bottom: the top one, in the thinner leeward plasma, comes back first", "sband"),
+	(10, "orbital-engine tank at the CG (the CG does not move as it empties), engine in the base", "oms"),
+	(11, "payload bay with a top door (32 kg)", "pay"),
+	(12, "12 x 5 N RCS jets in two aft pods, nozzles flush with the skin; their tank", "rcs"),
+	(13, "7 surface actuators (electromechanical, 2 motors each) inside the cold aft frame; hinge gaps sealed", "ema"),
+]
+
+
+def _draw_units(ax, tags):
+	def tag(n, p, dz=0.0):
+		tags.append((n, (p[0], p[1], p[2] + dz)))
+	for n, _, w in UNITS:
+		if w == "fads":
+			pts = [np.array([0.004, 0.0, 0.0])] + [_skin_point(xf, ph) for xf in (0.012, 0.035) for ph in (0, math.pi / 2, math.pi, 1.5 * math.pi)]
+			for pnt in pts:
+				ax.scatter(*pnt, color=BLUE, s=16, depthshade=False)
+				ax.plot([pnt[0], 0.26], [pnt[1], 0.0], [pnt[2], -0.02], color=BLUE, lw=0.6)
+			_cuboid(ax, 0.24, 0.32, -0.05, 0.05, -0.06, 0.02, "#eaf3fc", BLUE)
+			tag(n, (0.0, 0.0, 0.0))
+		elif w == "ralt":
+			for y in (0.12, -0.12):
+				_cuboid(ax, 0.70, 0.78, y - 0.04, y + 0.04, -0.175, -0.15, BLUE, BLUE)
+			tag(n, (0.74, 0.12, -0.175))
+		elif w == "gear":
+			g = sp.GEAR
+			for xf, y, l in ((g["nose"][0], 0.0, 0.16), (g["main"][0], g["main"][1], 0.22), (g["main"][0], -g["main"][1], 0.22)):
+				x = xf * sp.LENGTH
+				zb = sp.section(xf)[1] - 0.003
+				ax.plot([x - l / 2, x + l / 2, x + l / 2, x - l / 2, x - l / 2], [y - 0.05, y - 0.05, y + 0.05, y + 0.05, y - 0.05], [zb] * 5,
+				        color=RED, lw=1.4)
+			tag(n, (1.21, -0.30, -0.175))
+		elif w == "bay":
+			_cuboid(ax, 0.52, 0.92, -0.24, 0.24, -0.13, 0.12, "#fdf0e8", ORANGE, alpha=0.55)
+			for k, x in enumerate((0.58, 0.72)):
+				_cuboid(ax, x, x + 0.11, -0.16, 0.16, -0.08, 0.06, ORANGE, ORANGE, alpha=0.9)
+			tag(n, (0.72, 0.24, 0.12))
+		elif w == "imu":
+			_cuboid(ax, 0.96, 1.04, -0.12, 0.12, -0.10, -0.085, INK2, INK2)
+			for y in (-0.08, 0.0, 0.08):
+				_cuboid(ax, 0.975, 1.025, y - 0.025, y + 0.025, -0.085, -0.04, BLUE, BLUE)
+			ax.scatter([sp.X_CG], [0], [0], color=RED, s=30, depthshade=False)
+			tag(n, (1.0, 0.12, -0.06))
+		elif w == "batt":
+			_cuboid(ax, 0.40, 0.50, -0.15, 0.15, -0.12, -0.04, "#555555", INK)
+			tag(n, (0.45, 0.15, -0.08))
+		elif w == "sband":
+			_cuboid(ax, 1.18, 1.24, -0.03, 0.03, 0.212, 0.222, INK, INK)
+			_cuboid(ax, 0.96, 1.02, -0.03, 0.03, -0.177, -0.168, INK, INK)
+			tag(n, (1.21, 0.0, 0.222))
+		elif w == "oms":
+			u, v = np.meshgrid(np.linspace(0, 2 * math.pi, 20), np.linspace(0, math.pi, 12))
+			ax.plot_surface(1.14 + 0.13 * np.cos(u) * np.sin(v), 0.13 * np.sin(u) * np.sin(v), -0.02 + 0.12 * np.cos(v), color="#7fb3e6",
+			                alpha=0.6, linewidth=0)
+			ax.plot([1.95, 2.02], [0, 0], [0.0, 0.0], color=INK, lw=4)
+			tag(n, (1.14, 0.13, -0.02))
+		elif w == "pay":
+			_cuboid(ax, 1.30, 1.62, -0.22, 0.22, -0.06, 0.16, "#dfe6ee", INK2, alpha=0.35)
+			tag(n, (1.46, 0.22, 0.16))
+		elif w == "rcs":
+			for y in (0.36, -0.36):
+				_cuboid(ax, 1.84, 1.95, y - 0.05, y + 0.05, -0.06, 0.04, "#9aa5b1", INK2)
+				for d in ((0.07, 0, 0), (0, np.sign(y) * 0.07, 0), (0, 0, 0.07), (0, 0, -0.07)):
+					ax.quiver(1.9, y, -0.01, *d, color=AQUA, lw=1.2, arrow_length_ratio=0.35)
+			u, v = np.meshgrid(np.linspace(0, 2 * math.pi, 14), np.linspace(0, math.pi, 8))
+			ax.plot_surface(1.72 + 0.05 * np.cos(u) * np.sin(v), 0.05 * np.sin(u) * np.sin(v), -0.08 + 0.05 * np.cos(v), color="#9aa5b1",
+			                alpha=0.8, linewidth=0)
+			tag(n, (1.9, 0.41, 0.04))
+		elif w == "ema":
+			for y in (0.40, -0.40, 0.11, -0.11):
+				_cuboid(ax, 1.76, 1.86, y - 0.035, y + 0.035, 0.0 if abs(y) > 0.3 else -0.15, 0.06 if abs(y) > 0.3 else -0.09, AQUA, AQUA)
+			_cuboid(ax, 1.70, 1.78, -0.03, 0.03, 0.10, 0.15, AQUA, AQUA)
+			tag(n, (1.81, -0.43, 0.06))
+		else:
+			ax.scatter(*w, color=BLUE, s=40, marker="s", depthshade=False)
+			tag(n, w)
+
+
+def _place_tags(fig, ax, tags, c2=None):
+	"""numbers as 2D labels with short leaders, pushed away from the vehicle's centre on screen (3D text gets buried)"""
+	from mpl_toolkits.mplot3d import proj3d
+	fig.canvas.draw()
+	M = ax.get_proj()
+	cx, cy, _ = proj3d.proj_transform(1.0, 0.0, 0.0, M)
+	for n, (x, y, z) in tags:
+		px, py, _ = proj3d.proj_transform(x, y, z, M)
+		d = np.array([px - cx, py - cy])
+		d = d / max(np.linalg.norm(d), 1e-9)
+		ax.annotate(str(n), xy=(px, py), xycoords="data", xytext=(28 * d[0], 28 * d[1]), textcoords="offset points", fontsize=9.5,
+		            weight="bold", color=INK, ha="center", va="center", zorder=50,
+		            bbox=dict(boxstyle="circle,pad=0.25", fc="white", ec=INK2, lw=0.8),
+		            arrowprops=dict(arrowstyle="-", color=INK2, lw=0.7, shrinkA=0, shrinkB=0))
+
+
+def sketch_avionics_layout(path):
+	"""3D: where each unit sits, against the entry heat"""
+	E = sp.entry_environment()
+	fig = plt.figure(figsize=(16, 11.5), dpi=105)
+	views = []
+	for k, (elev, azim, title) in enumerate(((24, -58, "From above: the leeward side, skin made transparent"),
+	                                         (-28, -58, "From below: the windward side, which takes the heat"))):
+		ax = fig.add_axes([0.0, 0.5 - 0.5 * k, 0.6, 0.5], projection="3d")
+		lims = ((-0.05, 2.15), (-0.82, 0.82), (-0.45, 0.45))
+		for f, l in zip((ax.set_xlim, ax.set_ylim, ax.set_zlim), lims):
+			f(*l)
+		ax.set_box_aspect([l[1] - l[0] for l in lims], zoom=1.2)
+		ax.view_init(elev=elev, azim=azim)
+		ax.set_proj_type("ortho")
+		ax.set_axis_off()
+		_zone_skin(ax, 0.16)
+		tags = []
+		_draw_units(ax, tags)
+		ax.text2D(0.04, 0.92, title, transform=ax.transAxes, fontsize=10.5, color=INK, weight="bold")
+		for art in list(ax.collections) + list(ax.lines) + list(ax.patches):
+			art.set_clip_on(False)
+		views.append((ax, tags))
+	axl = fig.add_axes([0.62, 0.40, 0.38, 0.52])
+	axl.set_axis_off()
+	axl.set_xlim(0, 1)
+	axl.set_ylim(0, 1)
+	for k, (n, t, _) in enumerate(UNITS):
+		y = 0.97 - k * 0.075
+		axl.text(0.0, y, "%2d" % n, fontsize=9, color=INK, weight="bold", va="top")
+		axl.text(0.05, y, textwrap.fill(t, 62), fontsize=8.6, color=INK, va="top", linespacing=1.15)
+	axz = fig.add_axes([0.66, 0.04, 0.32, 0.24])
+	k = E[:, 4].argmax()
+	for col, key, lab in ((HOT, 7, "nose cap"), (HOT, 8, "fin leading edges"), (WARM, 9, "windward belly")):
+		axz.plot(E[:, 0] / 1000, E[:, key], color=col, lw=2, ls="--" if key == 8 else "-")
+		j = np.argmin(np.abs(E[:, 0] - (2500 if key == 7 else 4500 if key == 8 else 5000)))
+		axz.text(E[j, 0] / 1000, E[j, key] + (60 if key == 9 else 140 if key == 8 else -170), lab, color=INK, fontsize=8.5, ha="left" if key == 7 else "center")
+	axz.axhline(1530, color=STRUCT, lw=1, ls=":")
+	axz.text(7.6, 1555, "silica tile limit (~1530 K)", fontsize=8, color=INK2, ha="left")
+	axz.axhspan(0, 1000, color=COOL, alpha=0.5, lw=0)
+	axz.text(7.6, 900, "leeward blankets (< 1000 K)", fontsize=8, color=INK2, ha="left")
+	axz.invert_xaxis()
+	axz.set_xlabel("speed [km/s] (time runs to the right)", fontsize=9, color=INK2)
+	axz.set_ylabel("radiative-equilibrium temperature [K]", fontsize=9, color=INK2)
+	axz.set_title("Estimated peak temperatures in an alpha-30 glide\n(peak %.0f W/cm2 at the nose, %.1f km/s, %.0f km)"
+	              % (E[k, 4] / 1e4, E[k, 0] / 1000, E[k, 1] / 1000), fontsize=9.5, color=INK, loc="left")
+	_style(axz)
+	axz.set_ylim(0, 2400)
+	from matplotlib.patches import Patch
+	hd = [Patch(fc=HOT, label="> 1600 K: C/SiC nose cap and fin leading edges"),
+	      Patch(fc=WARM, label="1000-1600 K: tiles (or ablator) on the belly and lower flaps"),
+	      Patch(fc=COOL, ec=INK2, label="< 1000 K: blankets on top and sides"),
+	      Patch(fc=BLUE, label="sensors"), Patch(fc=ORANGE, label="computers"), Patch(fc=AQUA, label="actuators, jets"),
+	      Patch(fc="white", ec=RED, label="penetrations of the heat shield (doors)")]
+	fig.legend(handles=hd, loc="upper left", ncol=2, frameon=False, fontsize=8.6, bbox_to_anchor=(0.62, 0.40))
+	for ax, tags in views:
+		_place_tags(fig, ax, tags)
+	fig.savefig(path, dpi=105, bbox_inches="tight")
+	plt.close(fig)
+
+
+# phase chart: x positions of the events (schematic, not to scale in time)
+PH_X = {"orbit": 0.0, "deorbit": 1.0, "EI": 1.8, "peak": 2.9, "M10": 3.6, "M5": 4.3, "M3": 4.9, "M1": 5.7, "approach": 6.5,
+        "td": 7.3, "stop": 7.8}
+
+
+def chart_avionics_phases(path):
+	"""which sensors and effectors work in each phase, and why: the core of the entry avionics"""
+	E = sp.entry_environment()
+	X = PH_X
+	fig = plt.figure(figsize=(16, 10.5), dpi=105)
+	axh = fig.add_axes([0.22, 0.80, 0.76, 0.15])
+	# heating vs the schematic x: map speeds to x between EI and M3
+	v_of_x = lambda x: np.interp(x, [X["EI"], X["peak"], X["M10"], X["M5"], X["M3"], X["M1"]], [7600, 6400, 3000, 1500, 900, 300])
+	xs = np.linspace(X["EI"], X["M3"], 200)
+	qn = np.interp(-v_of_x(xs), -E[:, 0], E[:, 4]) / 1e4
+	axh.fill_between(xs, 0, qn, color=HOT, alpha=0.25, lw=0)
+	axh.plot(xs, qn, color=HOT, lw=2)
+	axh.text(X["M5"] + 0.1, qn.max() * 0.45, "nose heat flux, peak ~%.0f W/cm2" % qn.max(), fontsize=8.8, color=INK)
+	axh.axvspan(1.95, X["M5"] - 0.1, color=INK2, alpha=0.10, lw=0)
+	axh.text((1.95 + X["M5"]) / 2, qn.max() * 1.25, "plasma blackout: no radio (~90 to ~45 km)", ha="center", fontsize=8.8, color=INK)
+	axh.set_xlim(-0.1, 8.0)
+	axh.set_ylim(0, qn.max() * 1.45)
+	axh.set_yticks([])
+	axh.set_xticks([])
+	for s_ in ("top", "right", "left"):
+		axh.spines[s_].set_visible(False)
+	axh.spines["bottom"].set_color(STRUCT)
+	ax = fig.add_axes([0.22, 0.07, 0.76, 0.72])
+	ax.set_xlim(-0.1, 8.0)
+	rows = [
+		("Sensors", None),
+		("3 x IMU", [(0, 7.8, BLUE, "")], "the only sensor that works everywhere: navigation coasts on it"),
+		("star tracker", [(0, 1.7, BLUE, "")], "door closes before entry"),
+		("satellite navigation", [(0, 7.8, None, "not fitted in launchsim (a decision for later)")], ""),
+		("flush air data", [(X["M5"], 7.3, BLUE, "")], "alpha, beta, qbar from the nose-cap pressures"),
+		("landing aid", [(X["M1"] - 0.3, 7.8, BLUE, "")], "angle + range to the runway, ~30 km range"),
+		("2 x radar altimeter", [(6.85, 7.3, BLUE, "")], "below ~1.5 km"),
+		("wheel speed, weight on wheels", [(7.3, 7.8, BLUE, "")], ""),
+		("Radio", None),
+		("S-band telemetry + command", [(0, 1.95, INK2, ""), (1.95, X["M5"] - 0.1, "gap", "blackout: entry is autonomous, data recorded for later"),
+		                                (X["M5"] - 0.1, 7.8, INK2, "")], ""),
+		("Effectors", None),
+		("orbital engine", [(0, 1.5, AQUA, "")], "circularise, deorbit"),
+		("RCS jets: roll", [(0, 2.35, AQUA, "")], "off at qbar ~0.5 kPa"),
+		("RCS jets: pitch", [(0, 3.0, AQUA, "")], "off at qbar ~1 kPa"),
+		("RCS jets: yaw", [(0, X["M1"], AQUA, "")], "the rudder is in the shadow until ~M 5"),
+		("lower body flaps", [(X["EI"], 7.3, AQUA, "")], "pitch trim from the first air; heat"),
+		("wing flaps (elevons)", [(2.1, 7.8, AQUA, "")], "pitch, roll; elevator in the rollout"),
+		("rudder", [(2.1, X["M5"], "shadow", "in the body's shadow at high alpha"), (X["M5"], 7.8, AQUA, "")], ""),
+		("speedbrake (flaps split)", [(X["M3"], 7.8, AQUA, "")], "energy management, then the approach"),
+		("gear, brakes, nose-wheel steering", [(7.0, 7.8, AQUA, "")], "gear down below 90 m"),
+		("Failure tolerance", None),
+		("", [(0, 1.0, "#cfe0f3", "fail-safe"),
+		      (1.0, 7.8, "#f6d2c2", "fail-operational from the deorbit burn: no safe state until the vehicle stops "
+		                            "(in orbit: stop, hold a safe attitude, wait for the ground)")], ""),
+	]
+	y = 0
+	ylab = []
+	for r in rows:
+		if r[1] is None:
+			y -= 0.35
+			ax.annotate(r[0], (0, y), xytext=(-0.29, y), textcoords=("axes fraction", "data"), fontsize=10, weight="bold",
+			            color=INK, va="center")
+			y -= 0.75
+			continue
+		name, bars, note = r
+		for x0, x1, col, txt in bars:
+			if col is None:
+				ax.barh(y, x1 - x0, left=x0, height=0.5, color="white", edgecolor=STRUCT, ls="--", lw=1)
+			elif col == "gap":
+				ax.barh(y, x1 - x0, left=x0, height=0.5, color="white", edgecolor=INK2, hatch="///", lw=0.6)
+			elif col == "shadow":
+				ax.barh(y, x1 - x0, left=x0, height=0.5, color="white", edgecolor=AQUA, hatch="xx", lw=0.6)
+			else:
+				ax.barh(y, x1 - x0, left=x0, height=0.5 if name else 0.7, color=col, edgecolor="white", lw=1)
+			if txt:
+				ax.text(x0 + 0.08, y, txt, fontsize=8.4, color=INK, va="center",
+				        bbox=dict(fc="white", ec="none", pad=0.6) if col in ("gap", "shadow") else None)
+		if note:
+			end = max(b[1] for b in bars)
+			if end < 7.0:
+				ax.text(end + 0.08, y, note, fontsize=8.4, color=INK2, va="center")
+			else:
+				start = min(b[0] for b in bars)
+				if start > 2.5:
+					ax.text(start - 0.08, y, note, fontsize=8.4, color=INK2, va="center", ha="right")
+		ylab.append((y, name))
+		y -= 1
+	ax.set_yticks([v for v, _ in ylab])
+	ax.set_yticklabels([n for _, n in ylab], fontsize=9.2, color=INK)
+	ax.set_ylim(y + 0.3, 0.2)
+	ax.tick_params(axis="y", length=0)
+	ev = [("orbit", "orbit\n(hours)"), ("deorbit", "deorbit\nburn"), ("EI", "entry\n120 km"), ("peak", "peak heat\n~75 km"),
+	      ("M10", "M 10\n~55 km"), ("M5", "M 5\n~45 km"), ("M3", "M 3\nTAEM"), ("M1", "M 1"), ("approach", "approach\n3 km"),
+	      ("td", "touch-\ndown"), ("stop", "stop")]
+	ax.set_xticks([X[k] for k, _ in ev])
+	ax.set_xticklabels([t for _, t in ev], fontsize=8.6, color=INK)
+	for k, _ in ev:
+		ax.axvline(X[k], color=STRUCT, lw=0.6, zorder=0)
+		axh.axvline(X[k], color=STRUCT, lw=0.6, zorder=0)
+	for s_ in ("top", "right", "left"):
+		ax.spines[s_].set_visible(False)
+	ax.spines["bottom"].set_color(STRUCT)
+	ax.text(0.0, -0.11, "Schematic in time (the entry, EI to M 3, lasts ~20 min; the approach ~1 min). Hatched: present but unusable. "
+	        "Dashed outline: not fitted. Heat and altitudes from the alpha-30 equilibrium-glide estimate (sp.entry_environment).",
+	        transform=ax.transAxes, fontsize=8.6, color=INK2)
+	fig.savefig(path, dpi=105, bbox_inches="tight")
 	plt.close(fig)
 
 
@@ -327,6 +675,8 @@ def main():
 	chart_aero(os.path.join(out, "spaceplane_aero.png"))
 	chart_modes(os.path.join(out, "spaceplane_modes.png"))
 	chart_avionics(os.path.join(out, "spaceplane_avionics.png"))
+	sketch_avionics_layout(os.path.join(out, "spaceplane_avionics_layout.png"))
+	chart_avionics_phases(os.path.join(out, "spaceplane_avionics_phases.png"))
 
 
 if __name__ == "__main__":

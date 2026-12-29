@@ -759,6 +759,35 @@ def _describe(ev):
 	return out
 
 
+NOSE_R, LE_R, LE_SWEEP = 0.10, 0.015, 50.0   # nose-cap and fin leading-edge radii [m], leading-edge sweep [deg] (ASSUMED)
+
+
+def entry_environment(alpha=30.0, mass=None, speeds=None, emissivity=0.85):
+	"""A first look at the entry environment before the entry is flown: an equilibrium glide (lift + centrifugal = weight)
+	at a fixed angle of attack in an exponential atmosphere, and on it the Sutton-Graves stagnation heat flux at the nose
+	cap, a swept-cylinder estimate at the fin leading edges, ~15 % of the nose value on the windward belly, and the
+	radiative-equilibrium temperature each would reach. Rows: V [m/s], h [m], qbar [Pa], Mach, q_nose, q_le, q_belly
+	[W/m^2], T_nose, T_le, T_belly [K]. Good to ~30 %, enough to choose materials and see where the avionics can live."""
+	tabs = hypersonic_tables()
+	m = mass if mass is not None else MASS - OMS_PROP + 3.0
+	a = math.radians(alpha)
+	c = hyp_coeffs(alpha, 0.0, {}, tabs)
+	cl = -c[2] * math.cos(a) + c[0] * math.sin(a)
+	g, mu, r = 9.81, 3.986e14, 6.371e6 + 80e3
+	sig = 5.670e-8
+	rows = []
+	for v in (speeds if speeds is not None else np.linspace(7600.0, 800.0, 69)):
+		rho = 2 * m * g * max(1 - v * v / (mu / r), 1e-3) / (cl * S_REF * v * v)
+		h = -7200.0 * math.log(rho / 1.225)
+		qn = 1.7415e-4 * math.sqrt(rho / NOSE_R) * v ** 3
+		qle = 1.7415e-4 * math.sqrt(rho / LE_R) * v ** 3 * math.cos(math.radians(LE_SWEEP)) ** 1.2 / math.sqrt(2.0)
+		qbe = 0.15 * qn
+		t = lambda q: (q / (emissivity * sig)) ** 0.25
+		sos = 295.0                               # speed of sound, ~295 m/s from 30 to 90 km
+		rows.append((v, h, 0.5 * rho * v * v, v / sos, qn, qle, qbe, t(qn), t(qle), t(qbe)))
+	return np.array(rows)
+
+
 def report():
 	print("Spaceplane demonstrator: %.2f m long, scale %.4f of the HL-20; S_ref %.3f m^2, b %.3f m, wetted (body) %.2f m^2"
 	      % (LENGTH, SCALE, S_REF, B_REF, WETTED))
