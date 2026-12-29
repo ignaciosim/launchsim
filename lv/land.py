@@ -24,7 +24,6 @@ FT, KTS = 0.3048, 0.514444
 HZ, FSW_DIV = 120, 2                  # plant at 120 Hz, flight software at 60 Hz
 RUNWAY = {"lat": -31.0, "lon": 136.8, "elev": 0.0, "heading": 0.0, "length": 2500.0}   # generic (ASSUMED)
 RE = 6378137.0
-HAS_TAIL = False
 
 
 class Runway:
@@ -52,13 +51,17 @@ def run(out=None, wind_head=0.0, wind_cross=0.0, dh=0.0, dy=0.0, dv=0.0, t_max=2
 	if fsw_set:
 		fsw.set(**fsw_set)
 	p = fsw.p
-	# initial condition: on the outer glideslope at 3 km, at the reference speed
+	# initial condition: on the outer glideslope at 3 km, at the reference speed, in equilibrium with the air mass. The
+	# glideslope over the ground is the one the flight software will choose for this wind (as energy management would
+	# deliver the vehicle onto it): steeper in a headwind, so that the path through the air is gam_ogs.
 	h0 = 3000.0 + dh
-	x0 = p.x_ogs - 3000.0 / math.tan(p.gam_ogs)
 	rho, sos = sp.isa(h0)
 	v0 = p.v_ref * math.sqrt(1.225 / rho) + dv
+	vh = v0 * math.cos(p.gam_ogs)
+	g1 = math.atan(math.tan(p.gam_ogs) * vh / (vh - wind_head))
+	x0 = p.x_ogs - 3000.0 / math.tan(g1)
 	a0, de0, _, _, _ = sp.trim_glide(v0, h0)
-	gam0 = -p.gam_ogs
+	fsw.p.de0 = de0                                  # hand-over: the elevator the vehicle arrives with
 	lat, lon = rw.from_rw(x0, dy)
 	f = jsbsim.FGFDMExec(root_dir=sp.ROOT)
 	f.set_debug_level(0)
@@ -67,17 +70,22 @@ def run(out=None, wind_head=0.0, wind_cross=0.0, dh=0.0, dy=0.0, dv=0.0, t_max=2
 	f.set_systems_path("systems")
 	f.load_model("spaceplane")
 	f.set_dt(1.0 / HZ)
-	ar = math.radians(a0)
-	for k, x in {"ic/lat-geod-deg": lat, "ic/long-gc-deg": lon, "ic/h-sl-ft": h0 / FT, "ic/terrain-elevation-ft": RUNWAY["elev"] / FT,
-	             "ic/psi-true-deg": RUNWAY["heading"], "ic/theta-deg": a0 + math.degrees(gam0), "ic/phi-deg": 0.0,
-	             "ic/u-fps": v0 * math.cos(ar) / FT, "ic/v-fps": 0.0, "ic/w-fps": v0 * math.sin(ar) / FT}.items():
-		f[k] = x
-	# wind: from ahead (head) and from the right (cross), in the NED frame
+	# wind: from ahead (head) and from the right (cross); NED components of the air's velocity
 	hd = math.radians(RUNWAY["heading"])
 	wn = -wind_head * math.cos(hd) - wind_cross * math.cos(hd + math.pi / 2)
 	we = -wind_head * math.sin(hd) - wind_cross * math.sin(hd + math.pi / 2)
-	f["atmosphere/wind-north-fps"] = wn / FT
-	f["atmosphere/wind-east-fps"] = we / FT
+	# body-axis velocity over the ground = velocity through the air + wind, rotated into the body (theta, psi; no bank)
+	th0, ar = math.radians(a0) - p.gam_ogs, math.radians(a0)
+	va_n, va_d = v0 * math.cos(p.gam_ogs), v0 * math.sin(p.gam_ogs)       # through the air, along the runway heading
+	vn, ve, vd = va_n * math.cos(hd) + wn, va_n * math.sin(hd) + we, va_d
+	ch, sh, ct, st = math.cos(hd), math.sin(hd), math.cos(th0), math.sin(th0)
+	u = ct * (ch * vn + sh * ve) - st * vd
+	v = -sh * vn + ch * ve
+	w = st * (ch * vn + sh * ve) + ct * vd
+	for k, x in {"ic/lat-geod-deg": lat, "ic/long-gc-deg": lon, "ic/h-sl-ft": h0 / FT, "ic/terrain-elevation-ft": RUNWAY["elev"] / FT,
+	             "ic/psi-true-deg": RUNWAY["heading"], "ic/theta-deg": math.degrees(th0), "ic/phi-deg": 0.0,
+	             "ic/u-fps": u / FT, "ic/v-fps": v / FT, "ic/w-fps": w / FT}.items():
+		f[k] = x
 	for s_ in sp.SURF:
 		f["fcs/%s-cmd-deg" % s_] = de0 if s_ in ("wfl", "wfr") else 0.0
 	f["gear/gear-cmd-norm"] = 0.0
@@ -87,11 +95,11 @@ def run(out=None, wind_head=0.0, wind_cross=0.0, dh=0.0, dy=0.0, dv=0.0, t_max=2
 		f["fcs/%s-pos-deg" % s_] = de0
 	f["gear/gear-pos-norm"] = 0.0
 	f.run_ic()
+	f["atmosphere/wind-north-fps"] = wn / FT          # and the steady wind for the flight (run_ic may reset it)
+	f["atmosphere/wind-east-fps"] = we / FT
 	f["simulation/integrator/rate/rotational"] = 4
 	f["simulation/integrator/position/rotational"] = 4
-	fsw.s.alpha = math.radians(a0)
-	global HAS_TAIL
-	HAS_TAIL = any("contact/unit[2]/WOW" in x for x in f.get_property_catalog())
+	f.run()                                           # one step so the air data reflect the wind before the first FSW cycle
 	rows, ev = [], {}
 	mode_prev, t = -1, 0.0
 	n_steps = int(t_max * HZ)

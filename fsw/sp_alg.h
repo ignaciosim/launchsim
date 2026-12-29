@@ -59,6 +59,14 @@ typedef struct {
 	double w_da, w_dr, w_ddf;          /* allocation weights (larger: used less) */
 	double derot_rate, elev_rollout, decel, k_brake, ki_brake, k_ys, k_yds, k_psis;   /* ground */
 	double qbar_min;
+	double alpha0;      /* zero-lift angle of attack, landing configuration [rad] */
+	double cl_alpha;    /* lift-curve slope, landing configuration [1/rad] */
+	double k_th;        /* pitch-attitude loop gain [1/s] */
+	double k_wind;      /* approach-speed additive per m/s of headwind */
+	double de0;         /* elevator at the hand-over (from the previous phase), to start the pitch integrator [deg] */
+	double cl_beta, cn_beta;   /* the airframe's own sideslip moments (dihedral effect, weathervane) [1/rad] */
+	double k_nws;       /* nose-wheel steering: steer angle per rad/s of yaw-rate demand [s] */
+	double k_dc, h_decrab, beta_max;   /* + the sideslip the decrab may build: beyond it, land with some crab [rad] */   /* decrab: heading-alignment gain [1/s], main-gear height where it starts [m] */
 } SpParams;
 
 typedef struct {
@@ -66,6 +74,8 @@ typedef struct {
 	double t_prev, t_mode;
 	double de_i, sb, sb_i, brake_i, gear, vg_prev;
 	double x_pf0, x_pf1, xc, hc;       /* pre-flare arc: start, end, centre */
+	double tau_f;                      /* flare time constant, fixed at flare entry [s] */
+	double g1;                         /* outer glideslope over the ground, chosen at start from the wind [rad] */
 } SpState;
 
 void SP_Sizes(int *out);               /* sizeof SpSensors, SpCommands, SpParams, SpState */

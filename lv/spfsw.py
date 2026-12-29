@@ -27,7 +27,7 @@ _T = ["cm_de", "cl_da", "cn_da", "cl_dr", "cn_dr", "cl_ddf", "cn_ddf"]
 _G = ["gam_ogs", "x_ogs", "gam_igs", "x_igs", "r_pf", "v_ref", "tau_flare", "hdot_td", "h_gear", "theta_max", "phi_max", "phi_max_low", "h_low",
       "k_q", "ki_q", "k_gam", "k_h", "q_max", "k_v", "ki_v", "sb_min", "sb_max", "sb_flare", "sb_rate",
       "k_y", "k_yd", "k_phi", "p_max", "k_p", "k_r", "k_beta", "w_da", "w_dr", "w_ddf",
-      "derot_rate", "elev_rollout", "decel", "k_brake", "ki_brake", "k_ys", "k_yds", "k_psis", "qbar_min"]
+      "derot_rate", "elev_rollout", "decel", "k_brake", "ki_brake", "k_ys", "k_yds", "k_psis", "qbar_min", "alpha0", "cl_alpha", "k_th", "k_wind", "de0", "cl_beta", "cn_beta", "k_nws", "k_dc", "h_decrab", "beta_max"]
 
 
 class Params(ctypes.Structure):
