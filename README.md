@@ -30,7 +30,7 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 11 | Spaceplane approach and landing: C99 flight software (`fsw/sp_alg.c`) from a 22° outer glideslope at 3 km through pre-flare, flare, derotation and rollout; attitude-command flare from an on-board lift model, wind-adapted glideslope, partial decrab, speed-limited nose-wheel steering (chapter 14) | Eleven cases (headwind, tailwind, crosswind to 8 m/s, ±300 m height, 300 m lateral, ±12 m/s): touchdown 160–180 m past the threshold, sink 0.9–1.3 m/s, pitch 13–15° (tail strike 18.6°), ≥ 1.1 km of runway left |
 | 12 | Spaceplane TAEM: from Mach 2.5, 29 km, ~100 km out to the outer glideslope; heading-alignment circle with energy-based side choice, S-turns, maximum-L/D glide, reference profile as ground-computed I-loads, α command from Mach-dependent on-board tables, speedbrake as supersonic pitch trim, yaw-priority allocation, wind-corrected range to go (chapter 15) | Thirteen cases (±35/25 km of range, other bearings, 15 m/s winds, ±2 km, Mach 2.2–2.8) all reach the glideslope within 40 m of the centreline and 101 m of its height at 106–113 m/s, then land (sink 0.8–1.3 m/s) |
 | 13 | Spaceplane hypersonic entry: from the deorbit burn's entry interface (120 km, 7.9 km/s inertial, ~12,000 km out) to Mach 2.5; C99 flight software (`fsw/sp_ent.c`) with Shuttle-style drag-tracking guidance (heating, load and dynamic-pressure limits in the reference, range factor, range-solved transition, bank reversals), bank/α/sideslip control with jets handing over to the surfaces by dynamic pressure; the ground plans the entry interface with the flight software's own predictor; then TAEM and the landing in the same run (chapter 16) | Twenty cases (approach directions, burns 105–130 m/s, ±200 km, ±1° heading, ±15 % density, ±10 % forces, pitching-moment errors) all reach the TAEM interface 5–9 km past the nominal point at Mach 2.5 and then land; nose 109–158 W/cm², under 1.6 g; 0.16 kg of jet propellant nominally, 0.75 kg with a pitching-moment error |
-| 14 | The whole return from orbit: the ground plans the deorbit from the launch's final orbit (passes, ignition time solved with the flight software's own range prediction); the flight software slews to the burn attitude, fires the orbital engine until the accelerometers have measured the Δv, updates its mass, slews to the entry attitude; then entry, TAEM and landing in the same 6-DOF run (chapter 17) | Eleven returns (the first five passes, 1 to 23 h after the launch, heading errors −16° to +9°; orbit errors of 2 km and 0.5 m/s; ±15 % density) all land; the entry interface within −46 to +81 km of the plan; 74 minutes from the burn to the stop; jets 0.17 kg, orbital engine 7.1 kg |
+| 14 | The whole return from orbit: the ground plans the deorbit from the launch's final orbit (passes, ignition time solved with the flight software's own range prediction); the flight software slews to the burn attitude, fires the orbital engine until the accelerometers have measured the Δv, updates its mass, slews to the entry attitude; then entry, TAEM and landing in the same 6-DOF run (chapter 17) | Eleven returns (the first five passes, 1 to 23 h after the launch, heading errors −16° to +9°; orbit errors of 2 km and 0.5 m/s; ±15 % density) all land; the entry interface within −46 to +81 km of the plan; 74 minutes from the burn to the stop; jets 0.17 kg, orbital engine 7.1 kg. **And the whole chain in one simulation: liftoff, orbit, burn, entry, TAEM, landing; stopped 3 h 05 min after liftoff, 1035 m past the threshold** |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
@@ -96,6 +96,7 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [The ground segment: deorbit planning (17.2)](#172-the-ground-segment-deorbit-planning)
     - [The flight software: deorbit modes (17.3)](#173-the-flight-software-deorbit-modes)
     - [Results (17.4)](#174-results)
+    - [One flight from liftoff to the stop (17.5)](#175-one-flight-from-liftoff-to-the-stop)
 
 ---
 
@@ -195,6 +196,7 @@ and it stops with an error if the library's data structures no longer match the 
 | `lv/sp_entry_campaign.py` | The twenty entry cases, the summary table and the chapter-16 figures |
 | `lv/sp_mission.py` | Step-14 harness: the ground segment (orbit from the launch, pass search, ignition-time solution, uplink) and the 6-DOF return from 15 minutes before the burn to the stop; `--launch` flies the launch first |
 | `lv/sp_mission_campaign.py` | The eleven returns, the summary table and the chapter-17 figures |
+| `lv/sp_chain_plot.py` | The figure of the whole chain from liftoff to the stop (17.5) |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
 | `docs/` | Images used by this README; `sketches.py` draws the 3D sketches (and, with `--latch CSV`, the isolation-search chart); `structure.py` draws the structure and system figures of 4.6–4.10 and the bending and slosh figures of 4.12; `entry_sketches.py` draws chapter 12's |
 | `results/` | Outputs (gitignored) |
@@ -4185,13 +4187,60 @@ What the table says:
 - **The density cases land hard again** (1.90 and 2.42 m/s), as in 16.8. That is the landing's open item, not the
   return's.
 
-### 17.5 Running it
+### 17.5 One flight from liftoff to the stop
+
+![The whole chain](docs/chain.png)
+
+*One simulation from liftoff to the stop. Top: the ground track. The launch climbs from the launch site and coasts
+half an orbit to circularise (black); then the spaceplane holds attitude in orbit (grey), burns over South America
+(red), coasts down to the entry interface (purple), and flies the entry across Africa and the Indian Ocean (blue)
+to the runway (orange). Middle and bottom: altitude and speed against time from liftoff.*
+
+Everything above flew the return from a state handed to it. With `--launch --from-launch`, `lv/sp_mission.py` does
+it all in one command, and **propagates nothing**:
+
+1. `lv/fly.py` flies the launch: the Electron-class launcher with the spaceplane as its payload, from the pad to a
+   402 × 403 km orbit at 45° (13.7). Its final state, the moment the kick stage (the spaceplane's own orbital engine,
+   13.3) has circularised, is the separation.
+2. The ground plans the deorbit from that state (17.2). The first usable pass has its burn 57 minutes later.
+3. The spaceplane's model takes over in JSBSim at the separation state: same position, velocity and propellant
+   (16.0 kg). It flies the whole orbit phase in 6-DOF, then the return as in 17.1.
+
+The timeline from liftoff, as printed by the run:
+
+| Time from liftoff | Event |
+|---|---|
+| 0:00:00 | Liftoff |
+| 0:02:34 | Staging |
+| 0:07:02 | Stage-2 cutoff, separation of the kick stage on a 200 × 399 km transfer orbit |
+| 0:51:20 | Circularisation burn (kick stage, which is the spaceplane's engine) |
+| 0:53:43 | Separation: the spaceplane on its own; slew to the burn attitude |
+| 1:51:09 | Deorbit burn, 149 s |
+| 2:22:04 | Entry interface, 120 km |
+| 2:26:21 | Drag-tracking glide |
+| 2:57:26 | TAEM interface, Mach 2.5 |
+| 3:03:12 | Outer glideslope |
+| 3:04:43 | Touchdown, 165 m past the threshold, 0.97 m/s |
+| 3:05:08 | Stop, 1035 m past the threshold |
+
+It takes 2½ minutes to compute: 3 hours of flight, two vehicle models, three flight-software programs in two
+libraries (the launcher's; the spaceplane's entry, and its TAEM and landing), at 120 Hz. The return is identical to the one in 17.1 (the same pass, burn and entry
+interface, within 2 km), which confirms that propagating the orbit phase there changed nothing that mattered.
+
+**What the hand-over at separation is, and is not.** In JSBSim the launcher and the spaceplane are two models, so the
+chain switches models at the separation state, as a real separation switches vehicles. The spaceplane starts nose
+forward, belly down, at rest relative to that attitude. The launcher's own attitude at the end of its flight is not
+carried over, nor is any separation impulse: the slew that follows (2 minutes, 7 N·s of jets) would absorb either.
+
+### 17.6 Running it
 
 ```bash
 ./build.sh
 python3 lv/fly.py --alt 400 --incl 45 --out results/spaceplane_launch   # the launch (13.7), if not done yet
 PYTHONPATH=.pylib python3 lv/sp_mission.py                              # plan and fly the first usable pass (about 1 min)
-PYTHONPATH=.pylib python3 lv/sp_mission.py --launch                     # the same, flying the launch first
+PYTHONPATH=.pylib python3 lv/sp_mission.py --launch --from-launch --orbit results/sp_chain/launch/final_state.json --out results/sp_chain
+                                                                        # the whole chain from liftoff, nothing propagated (about 3 min)
+python3 lv/sp_chain_plot.py                                             # its figure (docs/chain.png)
 PYTHONPATH=.pylib python3 lv/sp_mission.py --pass 4                     # a later pass (here 23 h after the launch)
 PYTHONPATH=.pylib python3 lv/sp_mission.py --od-dr 2000 --rho 1.15      # an orbit-determination error and denser air
 PYTHONPATH=.pylib python3 lv/sp_mission_campaign.py                     # the eleven cases, the table and the figures (about 12 min)
@@ -4200,13 +4249,14 @@ PYTHONPATH=.pylib python3 lv/sp_mission_campaign.py                     # the el
 `results/sp_mission/` holds `mission.csv` (from 15 minutes before the burn to the TAEM interface, every 0.5 s),
 `terminal.csv` (TAEM to the stop) and `plan.json` (the uplink, the planned and actual entry interfaces, the burn).
 
-### 17.6 What is simplified, and what comes next
+### 17.7 What is simplified, and what comes next
 
 - **Navigation is still truth,** from orbit to the stop. The obvious next step: star tracker and IMU in orbit
   (chapter 6's stellar-inertial filter, here on the spaceplane's own units, 13.6), the IMU alone through the burn and
   blackout, then flush air data and the landing aid in the atmosphere. The burn's accelerometer cutoff and the entry's
   drag tracking both run on the IMU, so its errors become the return's dispersions.
-- **Perfect orbit determination at hand-over,** and a long coast that is propagated rather than flown (17.2).
+- **Perfect orbit determination at hand-over.** The coast to a later pass is propagated rather than flown (17.2);
+  on the first pass the whole chain is flown (17.5).
 - **No phasing.** The ground waits for a pass; it does not change the orbit to make one come sooner. With 16 kg of
   propellant before the burn, there is room for a few tens of m/s of phasing.
 - **No ground-station visibility.** The uplink is assumed to happen whenever it is needed. A real plan also needs a

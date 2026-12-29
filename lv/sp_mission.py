@@ -4,11 +4,13 @@ deorbit; the flight software slews to the burn attitude, burns, coasts to the en
 and the landing, to a stop on the runway.
 
   PYTHONPATH=.pylib python3 lv/sp_mission.py [--orbit results/spaceplane_launch/final_state.json] [--launch]
-                                             [--dv 115] [--days 2] [--dpsi-max 10] [--pass N] [--lead 900]
+                                             [--dv 115] [--days 2] [--dpsi-max 10] [--pass N] [--lead 900 | --from-launch]
                                              [--rho 1.0] [--kcx 1.0] [--kcz 1.0] [--dcm 0] [--od-dr 0] [--od-dv 0]
                                              [--out results/sp_mission]
 
---launch first flies the launch (lv/fly.py --alt 400 --incl 45) to make the orbit file.
+--launch first flies the launch (lv/fly.py --alt 400 --incl 45) to make the orbit file. --from-launch starts the 6-DOF
+simulation where the launch ended, so nothing is propagated: liftoff to the stop is flown (best on the first pass,
+which comes about an hour after the launch). Together: the whole chain in one command.
 
 The ground segment (all of it in this file, as mission planning would be):
   1. Orbit: the state the launch left (fly.py's final_state.json: inertial position and velocity, Earth rotation
@@ -54,6 +56,7 @@ class Ground:
 	def __init__(self, orbit_file, dv, efs):
 		d = json.load(open(orbit_file))
 		self.r0, self.v0, self.epa0 = np.array(d["r_eci"]), np.array(d["v_eci"]), d["epa"]
+		self.t_launch = d.get("t", 0.0)              # the orbit file's epoch, from liftoff [s]
 		self.prop = d.get("kick_prop_kg", sp.OMS_PROP)
 		self.mass = sp.MASS - sp.OMS_PROP + self.prop
 		self.dv, self.efs = dv, efs
@@ -216,6 +219,9 @@ def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dps
 	if fsw_set:
 		efs.set(**fsw_set)
 	plan = g.plan(days, dpsi_max, pass_no, quiet)
+	if lead is None:                                 # fly the whole orbit phase: start where the launch ended
+		lead = plan["t_ig"]
+		t_max = max(t_max, lead + 5000.0)
 	t_ho = plan["t_ig"] - lead
 	if not quiet:
 		print("plan: pass %d; ignition T+%.3f h (%.0f s after the 6-DOF simulation starts), %.0f m/s retrograde, burn %.0f s; entry interface "
@@ -228,6 +234,7 @@ def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dps
 	res, A = sp_entry.fly_entry(f, efs, t_max, quiet, rho_k)
 	res["plan"] = {k: (float(v) if isinstance(v, (float, np.floating)) else v) for k, v in plan.items()}
 	res["t_ho"] = t_ho
+	res["t_launch"] = g.t_launch
 	C = {n: A[:, k] for k, n in enumerate(COLS)}
 	pre = np.where(C["mode"] >= ENTRY_LIB_MODES.index("PRE"))[0]
 	k_ei = np.where(C["h"] < sp_entry.H_EI)[0]
@@ -276,7 +283,8 @@ def main():
 	ap.add_argument("--days", type=float, default=2.0)
 	ap.add_argument("--dpsi-max", type=float, default=10.0)
 	ap.add_argument("--pass", dest="pass_no", type=int, default=None)
-	ap.add_argument("--lead", type=float, default=900.0)
+	ap.add_argument("--lead", type=float, default=900.0, help="start the 6-DOF simulation this long before ignition [s]")
+	ap.add_argument("--from-launch", action="store_true", help="start the 6-DOF simulation where the launch ended (fly the whole orbit phase)")
 	ap.add_argument("--rho", type=float, default=1.0)
 	ap.add_argument("--kcx", type=float, default=1.0)
 	ap.add_argument("--kcz", type=float, default=1.0)
@@ -289,7 +297,33 @@ def main():
 	if a.launch:
 		subprocess.run([sys.executable, os.path.join(HERE, "fly.py"), "--alt", "400", "--incl", "45", "--out",
 		                os.path.dirname(a.orbit)], check=True)
-	run(a.out, a.orbit, a.dv, a.days, a.dpsi_max, a.pass_no, a.lead, a.rho, a.kcx, a.kcz, a.dcm, entry_only=a.entry_only, od_dr=a.od_dr, od_dv=a.od_dv)
+	r, _ = run(a.out, a.orbit, a.dv, a.days, a.dpsi_max, a.pass_no, None if a.from_launch else a.lead, a.rho, a.kcx, a.kcz, a.dcm,
+	           entry_only=a.entry_only, od_dr=a.od_dr, od_dv=a.od_dv)
+	timeline(r, os.path.join(os.path.dirname(a.orbit), "summary.txt"))
+
+
+def timeline(r, launch_summary):
+	"""one timeline from liftoff: the launch's events (fly.py's summary) and the return's"""
+	ev = []
+	if os.path.exists(launch_summary):
+		for line in open(launch_summary):
+			if line.startswith("events:"):
+				for item in line[len("events:"):].split(","):
+					nm, tt = item.strip().rsplit(" T+", 1)
+					ev.append((float(tt), "launch: " + nm))
+	t0 = r["t_launch"] + r["t_ho"]                   # liftoff -> the start of the 6-DOF return
+	names = {"ORBIT": "orbit: slew to the burn attitude, hold", "BURN": "deorbit burn", "PRE": "coast, slew to the entry attitude",
+	         "GLIDE": "entry: drag-tracking glide", "TRANS": "entry: transition", "DONE": "TAEM interface (Mach 2.5)"}
+	for k, tt in r["events"].items():
+		if k in names:
+			ev.append((t0 + tt, names[k]))
+	if "ei_actual" in r:
+		ev.append((t0 + r["ei_actual"]["t"], "entry interface (120 km)"))
+	for k, tt in r.get("terminal", {}).get("events", {}).items():
+		ev.append((t0 + tt, "TAEM/landing: " + k))
+	print("\ntimeline from liftoff:")
+	for tt, nm in sorted(ev):
+		print("  T+%8.1f s  (%5.2f h)  %s" % (tt, tt / 3600, nm))
 
 
 if __name__ == "__main__":

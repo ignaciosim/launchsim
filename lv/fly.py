@@ -486,7 +486,7 @@ COLS = ["t_s", "mode", "alt_km", "downrange_km", "v_inertial_mps", "v_air_mps", 
         "theta_deg", "att_err_deg", "gimbal_pitch_deg", "gimbal_yaw_deg", "rcs_roll_nm", "rcs_pitch_nm", "rcs_yaw_nm", "roll_rate_dps", "mass_kg",
         "thrust_kn", "accel_g", "tgo_s", "vn_mps", "perigee_km", "apogee_km", "incl_deg", "r_alt_km", "sma_alt_km", "throttle", "blend", "peg_limited",
         "nav_pos_err_m", "nav_vel_err_mps", "nav_att_err_deg", "nav_sig_pos_m", "nav_sig_vel_mps", "nav_sig_att_deg", "st_status", "nav_fixes", "imu_ok", "st_ok", "imu_used", "jets_on", "jet_ok", "jet_latch",
-        "bend_f1_hz", "bend_nose_mm", "flex_rate_dps", "slosh_o1_mm", "slosh_f1_mm", "slosh_o2_mm", "slosh_f2_mm"]
+        "bend_f1_hz", "bend_nose_mm", "flex_rate_dps", "slosh_o1_mm", "slosh_f1_mm", "slosh_o2_mm", "slosh_f2_mm", "lat_deg", "lon_deg"]
 
 
 def struct_cols(st):
@@ -648,7 +648,7 @@ def main():
 			            + (list(nav_errors(c, plant)) + [c.nav_sig[0], c.nav_sig[1], math.degrees(c.nav_sig[2]), (fsw.s.st_status[0] if fsw.s.st_new[0] else -1), c.nav_fixes, c.imu_ok, c.st_ok, c.imu_used]
 			               if dev else [float("nan")] * 6 + [-1, 0, 0, 0, 0])
 			            + [sum(1 for x in c.jet_on if x > 0), c.jet_ok, c.jet_latch]
-			            + struct_cols(plant.struct))
+			            + struct_cols(plant.struct) + [f["position/lat-geod-deg"], f["position/long-gc-deg"]])
 			next_rec += a.rec
 		if t >= a.tmax or (t_cut is not None and t >= t_cut + a.coast):
 			break
