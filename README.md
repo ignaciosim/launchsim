@@ -24,7 +24,10 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 
 ![Reference mission](docs/electron_500km_overview.png)
 
-*Reference mission (step 4). Eight panels cover the ascent (0–460 s):*
+*Reference mission with the step-6 avionics: guidance flies on stellar-inertial navigation, three IMUs and two
+star trackers, FDIR on, no faults (`lv/fly.py --nav stellar`). It ends in a 499 × 501 km orbit at 97.39°. The panels
+are nearly identical to a flight on true navigation: stage 2's attitude error settles at the same 0.07°, and the
+spike at T+184 s is the fairing jettison in both. Eight panels cover the ascent (0–460 s):*
 - *blue: stage 1;*
 - *orange: stage 2;*
 - *grey: unpowered coasting;*
