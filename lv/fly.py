@@ -13,6 +13,7 @@ hold-down release; stage-1 and fairing jettison by dropping their point masses) 
 """
 import argparse
 import csv
+import json
 import math
 import os
 import sys
@@ -658,6 +659,9 @@ def main():
 	r = np.array([f["position/eci-%s-ft" % k] * FT for k in "xyz"])
 	v = np.array([f["velocities/eci-%s-fps" % k] * FT for k in "xyz"])
 	pe, apo, inc, e = elements(r, v)
+	with open(os.path.join(a.out, "final_state.json"), "w") as fh:     # the start of an entry run (lv/entry.py)
+		json.dump({"t": f["simulation/sim-time-sec"], "r_eci": r.tolist(), "v_eci": v.tolist(), "epa": f["position/epa-rad"],
+		           "kick_prop_kg": (f["propulsion/tank[4]/contents-lbs"] + f["propulsion/tank[5]/contents-lbs"]) * 0.45359237}, fh, indent=1)
 	prop2 = plant.prop2_sep if plant.sep2 else (f["propulsion/tank[2]/contents-lbs"] + f["propulsion/tank[3]/contents-lbs"]) * 0.45359237
 	propk = (f["propulsion/tank[4]/contents-lbs"] + f["propulsion/tank[5]/contents-lbs"]) * 0.45359237
 	print("events:", ", ".join("%s T+%.1f" % (n, t) for t, n in events))
