@@ -118,6 +118,7 @@ void NAV_Init(LvNav *n, const LvNavParams *p, double t, const double *r, const d
 			n->P[6 + i][6 + j] = p->sig_tilt0 * p->sig_tilt0 * ((i == j) - rh[i] * rh[j]) + p->sig_az0 * p->sig_az0 * rh[i] * rh[j];
 	}
 	n->t_fix = -1e9;
+	n->rw_boost = 1.0;
 	for (i = 0; i < NAV_HIST; i++)
 		n->hist_t[i] = -1e9;
 }
@@ -132,7 +133,7 @@ void NAV_Sigmas(const LvNav *n, double *sig)
 }
 
 /* star-tracker update: residual z = phi - noise (inertial); H = [0 0 I 0 0] */
-static void star_update(LvNav *n, const LvNavParams *p, const LvNavIn *in)
+int NAV_Star(LvNav *n, const LvNavParams *p, double t_tag, const double *C_meas, const double *bs, int force, double *d2_out, double *z_out)
 {
 	double Ce[9], M[9], z[3], bs_i[3], R[9], S[9], Si[9], K[NAV_N][3], dx[NAV_N], d2, a[3], dq[4], qn[4], Pn[NAV_N][NAV_N];
 	double sc2 = p->st_sig_cross * p->st_sig_cross + p->st_sig_mount * p->st_sig_mount;
@@ -142,23 +143,23 @@ static void star_update(LvNav *n, const LvNavParams *p, const LvNavIn *in)
 		int b = -1;
 		double best = 1e9;
 		for (i = 0; i < NAV_HIST; i++)
-			if (n->hist_t[i] > -1e8 && fabs(n->hist_t[i] - in->st_t) < best) {
-				best = fabs(n->hist_t[i] - in->st_t);
+			if (n->hist_t[i] > -1e8 && fabs(n->hist_t[i] - t_tag) < best) {
+				best = fabs(n->hist_t[i] - t_tag);
 				b = i;
 			}
 		if (b < 0 || best > 0.02)
-			return;                   /* older than the history: drop it */
+			return NAV_FIX_DROPPED;       /* older than the history */
 		q2C(n->hist_q[b], Ce);
 	}
 	/* M = C_est C_meas^T ~ I - [(phi - nu) x] */
 	for (i = 0; i < 3; i++)
 		for (j = 0; j < 3; j++)
-			M[3 * i + j] = Ce[3 * i] * in->st_C[3 * j] + Ce[3 * i + 1] * in->st_C[3 * j + 1] + Ce[3 * i + 2] * in->st_C[3 * j + 2];
+			M[3 * i + j] = Ce[3 * i] * C_meas[3 * j] + Ce[3 * i + 1] * C_meas[3 * j + 1] + Ce[3 * i + 2] * C_meas[3 * j + 2];
 	z[0] = -0.5 * (M[7] - M[5]);
 	z[1] = -0.5 * (M[2] - M[6]);
 	z[2] = -0.5 * (M[3] - M[1]);
 	/* noise covariance, inertial: sc2 across the boresight, sb2 along it */
-	mv3(Ce, in->st_bs, bs_i);
+	mv3(Ce, bs, bs_i);
 	d2 = norm3(bs_i);
 	for (i = 0; i < 3; i++)
 		bs_i[i] /= d2;
@@ -169,15 +170,21 @@ static void star_update(LvNav *n, const LvNavParams *p, const LvNavIn *in)
 		for (j = 0; j < 3; j++)
 			S[3 * i + j] = n->P[6 + i][6 + j] + R[3 * i + j];
 	if (!inv3(S, Si))
-		return;
+		return NAV_FIX_DROPPED;
 	for (i = 0, d2 = 0.0; i < 3; i++)
 		for (j = 0; j < 3; j++)
 			d2 += z[i] * Si[3 * i + j] * z[j];
+	if (d2_out)
+		*d2_out = d2;
+	if (z_out)
+		for (i = 0; i < 3; i++)
+			z_out[i] = z[i];
 	if (d2 > p->st_gate) {
-		n->n_rej++;
-		if (++n->rej_run < p->st_rej_max)
-			return;
-		/* re-acquisition: attitude uncertainty from the residual, correlations cut */
+		if (!force) {
+			n->n_rej++;
+			return NAV_FIX_REJECTED;
+		}
+		/* re-acquisition (FDIR's decision): attitude uncertainty from the residual, correlations cut */
 		d2 = dot3(z, z) + sc2 + sb2;
 		for (i = 0; i < NAV_N; i++)
 			for (j = 6; j < 9; j++)
@@ -188,10 +195,9 @@ static void star_update(LvNav *n, const LvNavParams *p, const LvNavIn *in)
 			for (j = 0; j < 3; j++)
 				S[3 * i + j] = n->P[6 + i][6 + j] + R[3 * i + j];
 		if (!inv3(S, Si))
-			return;
+			return NAV_FIX_DROPPED;
 		n->n_reacq++;
 	}
-	n->rej_run = 0;
 	for (i = 0; i < NAV_N; i++)
 		for (j = 0; j < 3; j++) {
 			K[i][j] = 0.0;
@@ -238,9 +244,25 @@ static void star_update(LvNav *n, const LvNavParams *p, const LvNavIn *in)
 	memcpy(n->q, qn, sizeof(qn));
 	qnorm(n->q);
 	n->n_fix++;
+	return NAV_FIX_USED;
 }
 
-void NAV_Step(LvNav *n, const LvNavParams *p, const LvNavIn *in, int use_star)
+void NAV_Reconfig(LvNav *n, double sig_bg, double sig_ba, double rw_boost)
+{
+	int i, j;
+	for (i = 0; i < NAV_N; i++)
+		for (j = 9; j < NAV_N; j++)
+			if (i != j)
+				n->P[i][j] = n->P[j][i] = 0.0;
+	for (j = 0; j < 3; j++) {
+		n->P[9 + j][9 + j] = fmax(n->P[9 + j][9 + j], sig_bg * sig_bg);
+		n->P[12 + j][12 + j] = fmax(n->P[12 + j][12 + j], sig_ba * sig_ba);
+	}
+	if (rw_boost > n->rw_boost)
+		n->rw_boost = rw_boost;
+}
+
+void NAV_Step(LvNav *n, const LvNavParams *p, const LvNavIn *in)
 {
 	double dt = in->t - n->t, dth[3], dvb[3], dq[4], qh[4], qm[4], Cm[9], dvi[3], rm[3], g[3], vn[3], fi[3], G[9], rr, r5;
 	double F[NAV_N][NAV_N], Phi[NAV_N][NAV_N], T[NAV_N][NAV_N];
@@ -325,12 +347,7 @@ void NAV_Step(LvNav *n, const LvNavParams *p, const LvNavIn *in, int use_star)
 	for (i = 0; i < 3; i++) {
 		n->P[3 + i][3 + i] += in->coast ? 0.0 : p->vrw * p->vrw * dt;
 		n->P[6 + i][6 + i] += p->arw * p->arw * dt;
-		n->P[9 + i][9 + i] += p->bg_rw * p->bg_rw * dt;
-		n->P[12 + i][12 + i] += p->ba_rw * p->ba_rw * dt;
-	}
-	/* ---- star fix */
-	if (use_star && in->st_valid && in->st_t - n->t_fix >= p->st_period - 1e-9) {
-		n->t_fix = in->st_t;
-		star_update(n, p, in);
+		n->P[9 + i][9 + i] += n->rw_boost * n->rw_boost * p->bg_rw * p->bg_rw * dt;
+		n->P[12 + i][12 + i] += n->rw_boost * n->rw_boost * p->ba_rw * p->ba_rw * dt;
 	}
 }

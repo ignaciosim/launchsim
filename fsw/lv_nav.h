@@ -15,10 +15,9 @@
  * Star tracker: a measured attitude, time-tagged at its exposure (a fraction of a second before it arrives). It is
  * compared with the estimate at that time (a short attitude history); since the attitude error changes slowly, the
  * correction is then applied to the current state. Residual phi - noise; noise small across the boresight, larger
- * about it, plus the tracker's mounting uncertainty. Fixes whose normalized residual exceeds the gate are rejected;
- * after st_rej_max in a row the filter concludes that its own attitude is wrong rather than the tracker
- * (an over-confident filter rejects every fix for ever otherwise) and re-acquires: the attitude uncertainty is reset
- * to the residual and its correlations cut, then the fix is used.
+ * about it, plus the tracker's mounting uncertainty. Fixes whose normalized residual exceeds the gate are rejected.
+ * Deciding what persistent rejections mean (a faulty tracker, or navigation itself wrong: re-acquire) is FDIR's
+ * job (lv_fdir.h); NAV_Star(force) carries out a re-acquisition.
  */
 #ifndef LV_NAV_H
 #define LV_NAV_H
@@ -34,7 +33,8 @@ typedef struct {
 	double P[NAV_N][NAV_N];
 	double w[3], f[3];         /* compensated body rate and specific force of the last cycle */
 	double t_fix;
-	int n_fix, n_rej, rej_run, n_reacq;
+	int n_fix, n_rej, n_reacq;
+	double rw_boost;              /* bias random-walk multiplier (1; raised in a degraded IMU configuration) */
 	double hist_t[NAV_HIST], hist_q[NAV_HIST][4];
 	int hist_i;
 } LvNav;
@@ -52,7 +52,6 @@ typedef struct {
 	double sig_mis;               /* attitude error per radian of rotation (IMU misalignment and scale factor left
 	                               * after calibration) [rad/rad] */
 	double st_sig_mount;          /* tracker mounting knowledge (added to its noise) [rad] */
-	int st_rej_max;               /* after this many consecutive rejections, re-acquire the attitude from the tracker */
 	double mu, re, omega_e;
 } LvNavParams;
 
@@ -60,16 +59,26 @@ typedef struct {
 typedef struct {
 	double t;
 	double dtheta[3], dvel[3];    /* IMU increments since the last call (body) [rad, m/s] */
-	int st_valid;                 /* a star-tracker attitude this cycle */
-	double st_t;                  /* ... its time tag (the exposure, earlier than now) */
-	double st_C[9];               /* ... body -> inertial matrix, row-major */
-	double st_bs[3];              /* its boresight in body axes */
 	int coast;                    /* unpowered flight: propagate on gravity alone, accelerometers ignored (their bias
 	                               * would otherwise integrate into velocity for the whole coast) */
 } LvNavIn;
 
 void NAV_Init(LvNav *n, const LvNavParams *p, double t, const double *r, const double *v, const double *Cbi);
-void NAV_Step(LvNav *n, const LvNavParams *p, const LvNavIn *in, int use_star);
+void NAV_Step(LvNav *n, const LvNavParams *p, const LvNavIn *in);   /* strapdown and covariance, one frame */
+
+/* a star-tracker fix: body -> inertial attitude C_meas at time t_tag, boresight bs (body). Gated (chi-square);
+ * force: use it even if it fails the gate, after resetting the attitude uncertainty to the residual
+ * (re-acquisition, decided by FDIR). d2_out: the normalized residual. */
+#define NAV_FIX_USED 0
+#define NAV_FIX_REJECTED 1
+#define NAV_FIX_DROPPED (-1)
+int NAV_Star(LvNav *n, const LvNavParams *p, double t_tag, const double *C_meas, const double *bs, int force, double *d2_out,
+             double *z_out);   /* z_out: the attitude residual (estimate vs fix, inertial, rad) */
+
+/* the IMU set changed (FDIR isolated a unit, or found two that disagree): the blended bias is no longer the one
+ * estimated. Reopen its uncertainty to at least sig_bg, sig_ba, cut its correlations, and multiply the bias random
+ * walk by rw_boost (a fault that cannot be isolated may still be drifting; the star fixes then track it) */
+void NAV_Reconfig(LvNav *n, double sig_bg, double sig_ba, double rw_boost);
 void NAV_Cbi(const LvNav *n, double *C);   /* body -> inertial, row-major */
 void NAV_Sigmas(const LvNav *n, double *sig);   /* 1-sigma: position, velocity, attitude (RSS of 3 axes) */
 

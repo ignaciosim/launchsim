@@ -6,20 +6,30 @@ import os
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 LIB = os.path.join(ROOT, "build", "mil", "liblv_gnc.so")
 D, I = ctypes.c_double, ctypes.c_int
+N_IMU, N_ST, EV_N = 3, 2, 64      # lv_fdir.h
+
+
+class Event(ctypes.Structure):
+	_fields_ = [("t", D), ("code", I), ("unit", I), ("val", D)]
+
+
+EVENTS = {1: "IMU_INVALID", 2: "IMU_STUCK", 3: "IMU_ISOLATED", 4: "IMU_DISAGREE", 5: "IMU_LOST", 6: "NAV_RECONFIG",
+          7: "ST_STALE", 8: "ST_ISOLATED", 9: "NAV_REACQ", 10: "ST_SUSPECT", 11: "IMU_SOFT", 12: "NAV_DEGRADED", 13: "ST_XCHECK"}
 
 
 class Sensors(ctypes.Structure):
 	_fields_ = [("t", D), ("r", D * 3), ("v", D * 3), ("Cbi", D * 9), ("w", D * 3), ("vab", D * 3), ("fb", D * 3),
 	            ("qbar", D), ("alt", D), ("mass", D), ("cg_x", D), ("inertia", D * 3), ("thrust", D * 3), ("lat0", D), ("prop", D * 3),
-	            ("imu_cnt_th", I * 3), ("imu_cnt_dv", I * 3), ("imu_status", I), ("Cbi_align", D * 9),
-	            ("st_new", I), ("st_status", I), ("st_t", D), ("st_q", D * 4)]
+	            ("imu_cnt_th", (I * 3) * N_IMU), ("imu_cnt_dv", (I * 3) * N_IMU), ("imu_status", I * N_IMU), ("Cbi_align", D * 9),
+	            ("st_new", I * N_ST), ("st_status", I * N_ST), ("st_t", D * N_ST), ("st_q", (D * 4) * N_ST)]
 
 
 class Commands(ctypes.Structure):
 	_fields_ = [("throttle", D * 3), ("gimbal", (D * 2) * 2), ("rcs", D * 3), ("release", I), ("sep1", I), ("fairing", I),
 	            ("sep2", I), ("mode", I), ("dcmd", D * 3), ("att_err_deg", D), ("tgo", D), ("peg_A", D), ("peg_B", D), ("vn", D), ("peg_limited", I), ("blend", I),
 	            ("nav_r", D * 3), ("nav_v", D * 3), ("nav_Cbi", D * 9), ("nav_bg", D * 3), ("nav_ba", D * 3), ("nav_sig", D * 3),
-	            ("nav_fixes", I), ("nav_rej", I), ("nav_reacq", I)]
+	            ("nav_fixes", I), ("nav_rej", I), ("nav_reacq", I),
+	            ("imu_ok", I), ("st_ok", I), ("imu_used", I), ("n_ev", I), ("ev", Event * EV_N)]
 
 
 class Params(ctypes.Structure):
@@ -29,9 +39,11 @@ class Params(ctypes.Structure):
 	            ("peg_cycle", D), ("peg_freeze", D), ("fn_max", D), ("mu", D), ("re", D), ("omega_e", D),
 	            ("g_max", D), ("q_max", D), ("q_lead", D), ("q_gain", D), ("thr_min", D), ("prop_reserve", D), ("m2_ign", D), ("thrust2", D),
 	            ("q_blend", D), ("aq_blend", D), ("blend_rate", D),
-	            ("nav_mode", I), ("C_bc", D * 9), ("C_bt", D * 9), ("imu_lsb_th", D), ("imu_lsb_dv", D), ("jd0", D), ("nav_nutation", I),
+	            ("nav_mode", I), ("n_imu", I), ("n_st", I), ("C_bc", (D * 9) * N_IMU), ("C_bt", (D * 9) * N_ST), ("imu_lsb_th", D), ("imu_lsb_dv", D), ("jd0", D), ("nav_nutation", I),
 	            ("nav_sig_r0", D), ("nav_sig_v0", D), ("nav_sig_tilt0", D), ("nav_sig_az0", D), ("nav_sig_bg0", D), ("nav_sig_ba0", D),
-	            ("nav_arw", D), ("nav_vrw", D), ("nav_bg_rw", D), ("nav_ba_rw", D), ("st_sig_cross", D), ("st_sig_bore", D), ("st_period", D), ("st_gate", D), ("nav_sig_mis", D), ("st_sig_mount", D), ("st_rej_max", I), ("nav_coast", I)]
+	            ("nav_arw", D), ("nav_vrw", D), ("nav_bg_rw", D), ("nav_ba_rw", D), ("st_sig_cross", D), ("st_sig_bore", D), ("st_period", D), ("st_gate", D), ("nav_sig_mis", D), ("st_sig_mount", D), ("st_rej_max", I),
+	            ("fd_win", I * 2), ("fd_thr_g", D * 2), ("fd_thr_a", D * 2), ("fd_persist", I), ("fd_stuck_n", I), ("fd_rate_max", D), ("fd_acc_max", D), ("st_age_max", D), ("st_xgate", D), ("st_hold", D),
+	            ("nav_coast", I)]
 
 
 MODES = ["PAD", "VERTICAL", "KICK", "GRAVITY_TURN", "STAGING", "PEG", "SEP2", "COAST", "CIRC", "ORBIT"]

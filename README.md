@@ -20,6 +20,7 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 3 | Kick stage added: 500 km sun-synchronous orbit | 498 x 503 km, inclination 97.39 deg (target 500 km, 97.40 deg) |
 | 4 | Hardening: throttling (4.5 g cap, 30 kPa max-q limiter), propellant guard in the stage-2 guidance, smooth stage-1 → stage-2 hand-over | Same orbit (498 x 503 km); max q 35.6 → 30.4 kPa, peak 5.6 → 4.5 g, attitude step at stage-2 start 23° → 1°, and an impossible target now fails gracefully |
 | 5 | Avionics: IMU and star tracker modelled as real units (raw messages, mountings, time tags, status), sensor processing, strapdown navigation with a 15-state stellar-inertial Kalman filter; guidance flies on the estimate | Inclination error 0.004° mean (navigation-grade IMU + star tracker) against 0.019° with the IMU alone (5 draws each) |
+| 6 | Redundancy and FDIR: three IMUs, two star trackers, fault injection on any unit; checks, a two-level cross-channel vote, mid-value selection, tracker-to-tracker arbitration, degraded mode, event log | 15 injected faults: every single-unit fault handled with the orbit unchanged (within 0.6 km); undetectable ones flown through; the single-tracker case shows the single-string risk |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
@@ -684,6 +685,30 @@ In our launcher:
 - from then on it locks the attitude, including the pad azimuth error and the gyro drift;
 - through the correlation, it trims the velocity error from the stage-1 boost.
 
+**Is this how real launchers navigate?** Partly, and it is worth being clear about where launchsim sits.
+- *Where stellar-inertial guidance really lives.* The classic user is the submarine-launched ballistic missile:
+  a submarine knows its launch position and heading only roughly, so the missile corrects its navigation with a
+  star sighting once it is above the atmosphere. The star sensor sits on the guidance system in the upper part of
+  the missile, protected by the nose shroud during the boost, and takes its sightings after the shroud is gone.
+  Some solid-propellant satellite launchers derived from missiles inherited that guidance. So do some upper stages
+  and space tugs that coast for hours between burns, where a star fix resets the gyros' drift cheaply.
+- *Where launchsim's tracker sits.* On the kick stage, under the fairing, with the first fix after fairing
+  jettison: the same arrangement as the missile's. The kick stage is the part that reaches orbit and makes the
+  long coast, and the fairing protects the optics during the climb through the atmosphere. Another arrangement
+  seen on real designs is a tracker on a stage's outer wall behind a door that is ejected once the air is thin.
+  For navigation the effect is the same: no fixes until the cover is gone.
+- *What most orbital launchers do instead.* An IMU corrected by a satellite-navigation (GNSS) receiver, as on
+  Electron, Falcon 9 and most modern vehicles. GNSS measures position and velocity, which a star tracker cannot,
+  so it also removes the orbit-energy error that star fixes leave behind (section 8.5). Stellar-inertial matters
+  where GNSS cannot be relied on: military use, jamming, or independence from another nation's satellites.
+- *Why launchsim uses it anyway.* It is the richer teaching case. It shows the attitude/velocity correlation of
+  the boost, time-tagged fixes, frames (J2000, precession, nutation), mounting knowledge and blinding by the Sun
+  and the Earth. A realistic Electron-class set would be IMU + GNSS, with a tracker optional. Adding a GNSS
+  receiver model is listed in section 10.
+
+These remarks come from general knowledge of published launcher and missile designs, not from a survey of
+specific vehicles; treat the examples as indicative.
+
 ### 6.3 The architecture as modelled
 
 ```
@@ -873,10 +898,6 @@ status, and the navigation error (estimate − truth) at stage-1 cutoff, stage-2
 
 ### 6.9 Redundancy and FDIR: why and how
 
-> **Step 6, in progress.** Sections 6.9–6.12 describe the redundancy and FDIR design (three IMUs, two trackers,
-> fault injection). Its code, the fault-campaign results and the lessons follow in the next commit. Until then the
-> repository flies the step-5 avionics: one IMU, one tracker, no FDIR.
-
 A launcher has no second chance: a sensor that fails during the ten minutes of ascent must not lose the mission.
 Avionics designers answer with **redundancy** (more than one of each critical unit) and **FDIR**: *fault
 detection, isolation and recovery*, the flight-software logic that notices a fault, works out which unit has it,
@@ -973,11 +994,11 @@ Each frame, between sensor processing and navigation:
 |---|---|
 | The other tracker's recent residual agrees (within 200″) | Navigation is wrong: re-acquire the attitude |
 | The residuals differ | The tracker with the larger residual is faulty: isolate it |
-| The other tracker is silent (blinded by the Sun or the Earth) | Suspect: wait for a second opinion, at most 60 s, then re-acquire |
+| The other tracker is silent (blinded by the Sun or the Earth) | Suspect: keep rejecting this tracker and wait for a second opinion (at most 30 min), coasting on the gyros |
 | No other healthy tracker | Re-acquire |
 
   The last line is the **single-string risk**: one tracker cannot tell its own fault from a navigation fault, and
-  a bad tracker then drags the navigation with it (the fault campaign will show it).
+  a bad tracker then drags the navigation with it (8.6 shows it).
 
 ### 6.12 Running it
 
@@ -997,7 +1018,8 @@ The report adds the FDIR block: healthy units at the end, and the event log (tim
 | `ST_XCHECK` | Tracker-to-tracker check (value: residual difference, arcsec) |
 | `NAV_REACQ` | Attitude re-acquired from a tracker |
 
-The trajectory CSV adds `imu_ok`, `st_ok` (healthy units, bit k = unit k) and `imu_used`.
+The trajectory CSV adds `imu_ok`, `st_ok` (healthy units, bit k = unit k) and `imu_used`. The navigation block of
+the report lists each tracker's messages by status.
 
 | Parameter | Default | Meaning |
 |---|---|---|
@@ -1007,7 +1029,7 @@ The trajectory CSV adds `imu_ok`, `st_ok` (healthy units, bit k = unit k) and `i
 | `fd_persist`, `fd_stuck_n` | 2, 120 | Windows over threshold before isolation; identical frames for "frozen" |
 | `fd_rate_max`, `fd_acc_max` | 1 rad/s, 150 m/s² | Range check |
 | `st_age_max`, `st_rej_max` | 0.5 s, 25 | Oldest usable fix; rejections before a verdict |
-| `st_xgate`, `st_hold` | 200″, 60 s | Tracker-to-tracker agreement; longest wait for a second opinion |
+| `st_xgate`, `st_hold` | 200″, 1800 s | Tracker-to-tracker agreement; longest wait for a second opinion (try 60 s: 8.6) |
 
 ---
 
@@ -1160,7 +1182,8 @@ The same check on a feasible direct insertion (`--alt 250 --peri 0`) gives 247.7
 
 ### 8.5 Step 5: navigation accuracy
 
-A campaign of 20 flights: two IMU grades × {IMU only, IMU + star tracker} × 5 random draws (`--seed 1..5`: unit
+A campaign of 20 flights, with step 5's single IMU and single tracker (since step 6, `--imus 1 --trackers 1`):
+two IMU grades × {IMU only, IMU + star tracker} × 5 random draws (`--seed 1..5`: unit
 errors, alignment, mountings, noise). The reference mission throughout, coast mode on. "Inclination error" is
 against the 97.393° that the same guidance reaches on truth. The navigation errors are estimate − truth.
 
@@ -1202,6 +1225,62 @@ With one draw, coast mode made a large difference (seed 1, stellar):
 | Accelerometers integrated through the coast (`nav_coast=0`) | 1751 m, 2.46 m/s |
 | Coast mode (default) | 271 m, 0.26 m/s |
 
+### 8.6 Step 6: the fault campaign
+
+Each flight is the reference mission (stellar navigation, navigation-grade IMUs, seed 1) with one or two faults
+injected. IMU faults start at T+100 s, in the middle of the stage-1 boost, where an IMU fault hurts most. Tracker
+faults start at T+600 s, in the coast.
+
+| Fault (`--fault`) | FDIR events | Nav error at kick ignition | Final orbit, inclination |
+|---|---|---|---|
+| None (reference) | none | 326 m, 0.42 m/s | 499.2 × 501.5 km, 97.391° |
+| IMU 1 dead (`imu1:dead@100`) | `IMU_INVALID` at T+100.5 s | 993 m, 1.21 m/s | 499.5 × 501.3 km, 97.391° |
+| IMU 1 stuck (`stuck`) | `IMU_ISOLATED` at T+101.0 s (vote) | 1235 m, 1.50 m/s | 499.7 × 501.4 km, 97.391° |
+| IMU 1 outputs zero (`zero`) | `IMU_ISOLATED` at T+101.0 s | 1336 m, 1.62 m/s | 499.7 × 501.3 km, 97.391° |
+| Gyro bias +100°/h (`bias_g=100`) | `IMU_ISOLATED` at T+101.0 s | 1096 m, 1.33 m/s | 499.5 × 501.3 km, 97.391° |
+| Gyro bias +10°/h (`bias_g=10`) | `IMU_SOFT` at T+120 s (long window) | 981 m, 1.20 m/s | 499.5 × 501.3 km, 97.391° |
+| Gyro bias +2°/h (`bias_g=2`) | none: below both thresholds | 352 m, 0.49 m/s | 499.2 × 501.4 km, 97.391° |
+| Gyro drift 0.2°/h per s (`drift_g=0.2`) | `IMU_SOFT` at T+130 s | 911 m, 1.12 m/s | 499.4 × 501.3 km, 97.391° |
+| Accelerometer bias 10 mg (`bias_a=10`) | `IMU_ISOLATED` at T+101.0 s | 1116 m, 1.35 m/s | 499.5 × 501.3 km, 97.392° |
+| Accelerometer bias 1 mg (`bias_a=1`) | `IMU_SOFT` at T+180 s | 2131 m, 2.45 m/s | 499.8 × 501.5 km, 97.392° |
+| Noise × 30 (`noise=30`) | `IMU_ISOLATED` at T+302 s | 502 m, 0.53 m/s | 499.2 × 501.4 km, 97.392° |
+| IMU 0 dead, then IMU 1 gyro +100°/h at T+200 s | `IMU_INVALID`; `IMU_DISAGREE` + `NAV_DEGRADED` at T+201 s | 5515 m, 5.79 m/s | 499.6 × 504.1 km, 97.388° |
+| Tracker A stale (`st0:stale@600`) | `ST_STALE`, `ST_ISOLATED` at T+605 s | 350 m, 0.46 m/s | 499.2 × 501.5 km, 97.391° |
+| Tracker A off by 0.2° (`st0:bad@600=0.2`) | `ST_SUSPECT` at T+605 s (B blinded); `ST_XCHECK`, `ST_ISOLATED` A at T+927 s | 338 m, 0.43 m/s | 499.2 × 501.5 km, 97.391° |
+| Same, `--set st_hold=60` | `NAV_REACQ` from A at T+665 s; `ST_XCHECK` isolates **B** at T+875 s | 997 m, attitude **0.20°** off | 499.3 × 501.6 km, 97.391° |
+| One tracker only, off by 0.2° (`--trackers 1`) | `NAV_REACQ` at T+605 s | 894 m, attitude **0.20°** off | 499.2 × 501.6 km, 97.391° |
+| IMU only (`--nav inertial`), no fault | none | 1708 m, 4.23 m/s | 499.5 × 501.0 km, 97.414° |
+| IMU only, gyro bias +10°/h | `IMU_SOFT` at T+120 s | 2862 m, 5.24 m/s | 499.8 × 501.0 km, 97.416° |
+
+What the table teaches:
+- **Every single IMU fault was handled, and the orbit didn't notice.** Hard faults were isolated within a
+  second, soft ones within 20–80 s. Thanks to mid-value selection, the failed unit never reached the navigation,
+  even before isolation: the final orbits agree with the reference to 0.6 km and 0.001°. The navigation error at kick ignition grows
+  from 0.3 to 1–2 km. That is the price of two IMUs instead of three for the rest of the flight (less averaging),
+  and of the bias uncertainty reopened at reconfiguration.
+- **The 2°/h fault was never detected, and didn't need to be.** It sits below what the vote can separate from the
+  units' normal differences. Mid-value selection kept it out anyway, and the star fixes would have estimated it. A
+  fault below the detection threshold must be one the system can fly with: that is how the thresholds are judged.
+- **Noise is the hardest fault to see.** Thirty times the noise took 200 s to be voted out, because noise
+  averages down over a window while biases add up.
+- **Two IMUs left, then a second fault: degraded, not lost.** The disagreement was detected at once but could not
+  be pinned on either unit. Navigation treated the blended bias as unknown, and the star fixes estimated it: no fix
+  was rejected, and the orbit is 4 km off in apogee instead of being lost. In step 6's first version, without
+  degraded mode, the same case rejected 19 972 fixes and re-acquired 389 times.
+- **A bad tracker with no second opinion is caught by waiting.** Tracker A failed while B was blinded by the
+  Earth. FDIR saw A rejected but had no way to tell "A is wrong" from "navigation is wrong". It kept rejecting A
+  and coasted on the gyros for five minutes, until B came back. The tracker-to-tracker check then showed A's
+  residual differing from B's, and A was isolated.
+- **Impatience turns one fault into two.** With a 60 s wait, FDIR re-acquired its attitude from the bad tracker.
+  When B came back, B now disagreed with a navigation that followed A, and the check isolated the *good* tracker.
+  The 0.2° error stayed for the rest of the flight. This cascade is a classic FDIR failure mode: a recovery action
+  taken on too little evidence corrupts the reference that later decisions use.
+- **One tracker is a single string.** With only one, FDIR can't tell a tracker fault from a navigation fault, and
+  trusts the tracker. A 0.2° tracker fault becomes a 0.2° navigation error. It happened in the coast, so the orbit
+  survived. During a burn it would not.
+- **IMU only, a soft fault costs nothing extra.** With three IMUs and no tracker, the 10°/h fault ends at
+  97.416° against 97.414° without it. The inclination error itself is the IMU-only accuracy of step 5.
+
 ## 9. Things that went wrong along the way (and what they teach)
 
 - **The rocket exploded off the pad.** It reached 950 m and 120 kPa two seconds after release, which is impossible.
@@ -1231,6 +1310,20 @@ With one draw, coast mode made a large difference (seed 1, stellar):
     steering, into the ground. The fix was one condition. It was found by switching features on one at a time:
     only the blend broke the mission.
 - **J2 matters for a coast of half an orbit** (section 3.8).
+- **FDIR lessons (step 6).**
+  - **Mid-value selection must be done on accumulated outputs.** The first version took the median of the three
+    IMUs' pulse counts frame by frame. Each unit rounds to whole pulses and carries the fraction to the next frame,
+    so only its *running total* is exact. A frame-by-frame median mixes three rounding sequences, and the selected
+    output gains a false rotation rate of a few degrees per hour, depending on how fast the vehicle turns. With no
+    fault at all, the filter then rejected 3 475 star fixes and re-acquired 41 times. The fix is to take the median of
+    each unit's accumulated output, and use the change of that median as the increment.
+  - **Averaging lets a failed unit in.** Before that, the three units were averaged. An IMU that dropped to zero
+    output fed a third of its error into navigation during the second before it was isolated. The orbit ended at
+    496 × 547 km. Mid-value selection keeps one bad unit out from the first frame.
+  - **Recovery actions need evidence.** A timed-out wait for a second opinion followed a bad tracker, then
+    isolated the good one (8.6). Coasting on the gyros was the safer choice.
+  - **A fault you can't isolate still needs a plan.** Two disagreeing IMUs made the filter reject every star fix
+    until it was told to treat the blended bias as unknown: the trackers then became the arbiter.
 - **Navigation lessons (step 5).** Moving guidance from truth to sensors exposed problems that truth had hidden:
   - **An over-confident filter locks itself out.** The first stellar run rejected all 1078 star fixes. The filter's
     model had no mounting errors and no rotation-dependent attitude noise, so after the pitch-over it believed its
@@ -1256,7 +1349,7 @@ With one draw, coast mode made a large difference (seed 1, stellar):
 | Area | Status | Next |
 |---|---|---|
 | Navigation | Done (step 5): IMU and star tracker as units, sensor processing, stellar-inertial Kalman filter, coast mode | GNSS receiver (position and velocity: fixes the orbit's energy); IMU lever arm and vibration; tracker blinding studies across launch times (`--utc`) |
-| Avionics architecture | One IMU, one star tracker, no faults | Redundancy (several IMUs, two trackers), fault injection, FDIR (detection, isolation, reconfiguration), event log; later a data-bus model and timing |
+| Avionics architecture | Done (step 6): three IMUs, two trackers, fault injection, FDIR with event log | Arbitration of two disagreeing IMUs by the trackers (isolate, not only degrade); skewed-axis IMU sets; faults in the flight computer and the data bus; a data-bus model with timing and message loss; FDIR for the actuators (engine gimbals, jets) |
 | Throttling | Done (step 4): 4.5 g cap, 30 kPa max-q limiter | Throttle response lag and dispersion; deep-throttle limit from real data |
 | Robustness | Done (step 4): propellant guard, graceful under-performance | Choose what to sacrifice when short (e.g. keep perigee, give up apogee), abort modes |
 | Transients | Done (step 4): blend gives < 1° at stage-2 start | Predict the state at stage-1 burnout for the blend (removes the ±6° swing) |

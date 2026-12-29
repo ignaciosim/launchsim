@@ -4,6 +4,7 @@
 #include "lv_gnc.h"
 #include "lv_nav.h"
 #include "lv_sp.h"
+#include "lv_fdir.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -42,7 +43,7 @@ typedef struct {
 	double a_filt, t_a;      /* filtered acceleration for PEG */
 	double t_s2ok;
 	double W[9];             /* J2000 -> launch inertial frame */
-	int imu_bad;             /* IMU messages rejected */
+	LvFdir fdir;
 } LvState;
 
 int LV_ParamsSize(void) { return (int)sizeof(LvParams); }
@@ -155,13 +156,38 @@ void LV_DefaultParams(LvParams *p)
 	p->st_sig_mount = 20.0 / 3600.0 * DEG;
 	p->st_rej_max = 25;
 	p->nav_coast = 1;
-	/* mounting: IMU upside down on its shelf (case y, z = body -y, -z); tracker looking along body -z, the zenith side
-	 * of the vehicle in the coast (body z points down, at the Earth, with the roll law of 5.4) */
+	/* redundancy: three IMUs side by side on one plate, each upside down on its shelf (case y, z = body -y, -z); two
+	 * star trackers: A looking along body -z (the zenith side in the coast: body z points at the Earth with the roll
+	 * law of 5.4), B along body +y (the orbit-normal side), so that the Sun or the Earth rarely blinds both */
+	p->n_imu = 3;
+	p->n_st = 2;
 	{
-		double Cbc[9] = {1, 0, 0, 0, -1, 0, 0, 0, -1}, Cbt[9] = {1, 0, 0, 0, -1, 0, 0, 0, -1};
-		memcpy(p->C_bc, Cbc, sizeof(Cbc));
-		memcpy(p->C_bt, Cbt, sizeof(Cbt));
+		double Cbc[9] = {1, 0, 0, 0, -1, 0, 0, 0, -1};
+		double CbtA[9] = {1, 0, 0, 0, -1, 0, 0, 0, -1}, CbtB[9] = {1, 0, 0, 0, 0, 1, 0, -1, 0};
+		int k;
+		for (k = 0; k < LV_N_IMU; k++)
+			memcpy(p->C_bc[k], Cbc, sizeof(Cbc));
+		memcpy(p->C_bt[0], CbtA, sizeof(CbtA));
+		memcpy(p->C_bt[1], CbtB, sizeof(CbtB));
 	}
+	/* FDIR thresholds for navigation-grade IMUs (the harness widens them for tactical grade), on a unit's difference
+	 * from the others' median, twice in a row. Short window 0.5 s: 5e-5 rad (a 20 deg/h gyro difference) or 0.02 m/s
+	 * (4 mg). Long window 10 s: 2e-4 rad (4 deg/h) or 0.15 m/s (1.5 mg). The healthy differences (mountings 2 x 20"
+	 * times the rotation and velocity gained in a window, scale factors, biases, quantization) stay below them */
+	p->fd_win[0] = 30;
+	p->fd_win[1] = 600;
+	p->fd_thr_g[0] = 5e-5;
+	p->fd_thr_a[0] = 0.02;
+	p->fd_thr_g[1] = 2e-4;
+	p->fd_thr_a[1] = 0.15;
+	p->fd_persist = 2;
+	p->fd_stuck_n = 120;
+	p->fd_rate_max = 1.0;
+	p->fd_acc_max = 150.0;
+	p->st_age_max = 0.5;
+	/* two trackers' residuals differ by their mounting and noise errors: about 70" (3-D, 1 sigma) here */
+	p->st_xgate = 200.0 / 3600.0 * DEG;
+	p->st_hold = 1800.0;   /* a wrong re-acquisition is worse than coasting on the gyros (0.01 deg/h) */
 	p->imu_lsb_th = 1.0 / 3600.0 * DEG;     /* 1 arcsec per pulse (ring-laser gyro class) */
 	p->imu_lsb_dv = 0.5e-3;                 /* 0.5 mm/s per pulse */
 	p->jd0 = 2461485.416667;                /* 2027-03-20 22:00 UTC */
@@ -186,6 +212,8 @@ static double plane_through(const double *r, double incl, int southward, double 
 	return az;
 }
 
+static void fdir_cfg(const LvParams *p, LvFdirCfg *c);
+
 static void nav_params(const LvParams *p, LvNavParams *np)
 {
 	np->sig_r0 = p->nav_sig_r0; np->sig_v0 = p->nav_sig_v0;
@@ -194,7 +222,7 @@ static void nav_params(const LvParams *p, LvNavParams *np)
 	np->arw = p->nav_arw; np->vrw = p->nav_vrw; np->bg_rw = p->nav_bg_rw; np->ba_rw = p->nav_ba_rw;
 	np->st_sig_cross = p->st_sig_cross; np->st_sig_bore = p->st_sig_bore;
 	np->st_period = p->st_period; np->st_gate = p->st_gate;
-	np->sig_mis = p->nav_sig_mis; np->st_sig_mount = p->st_sig_mount; np->st_rej_max = p->st_rej_max;
+	np->sig_mis = p->nav_sig_mis; np->st_sig_mount = p->st_sig_mount;
 	np->mu = p->mu; np->re = p->re; np->omega_e = p->omega_e;
 }
 
@@ -236,6 +264,11 @@ void LV_Init(void *state, const LvParams *p, const LvSensors *s)
 		LvNavParams np;
 		nav_params(p, &np);
 		NAV_Init(&st->nav, &np, s->t, s->r, s->v, s->Cbi_align);
+		{
+			LvFdirCfg fc;
+			fdir_cfg(p, &fc);
+			FDIR_Init(&st->fdir, &fc);
+		}
 		SP_FrameJ2000(p->jd0, p->nav_nutation, st->W);
 	}
 }
@@ -530,6 +563,21 @@ static void navigated(const LvState *st, const LvParams *p, const LvSensors *s, 
 	o->alt = rn - rl;
 }
 
+static void fdir_cfg(const LvParams *p, LvFdirCfg *c)
+{
+	int L;
+	c->n_imu = p->n_imu; c->n_st = p->n_st;
+	for (L = 0; L < 2; L++) {
+		c->win[L] = p->fd_win[L];
+		c->thr_g[L] = p->fd_thr_g[L];
+		c->thr_a[L] = p->fd_thr_a[L];
+	}
+	c->persist = p->fd_persist;
+	c->stuck_n = p->fd_stuck_n; c->rate_max = p->fd_rate_max; c->acc_max = p->fd_acc_max;
+	c->st_period = p->st_period; c->st_age_max = p->st_age_max; c->st_isol_n = p->st_rej_max;
+	c->st_xgate = p->st_xgate; c->st_hold = p->st_hold;
+}
+
 void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 {
 	LvState *st = (LvState *)state;
@@ -537,21 +585,46 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 		LvNavParams np;
 		LvNavIn in;
 		LvSensors sn;
+		LvFdirCfg fc;
+		double dth[LV_N_IMU][3], dv[LV_N_IMU][3], dt = s->t - st->nav.t;
+		int k, j, ok[LV_N_IMU], raw[LV_N_IMU][6], reconfig;
 		nav_params(p, &np);
+		fdir_cfg(p, &fc);
 		in.t = s->t;
-		/* sensor processing: IMU counts -> body increments; tracker J2000 quaternion -> body attitude */
-		if (!SP_Imu(s->imu_cnt_th, s->imu_cnt_dv, s->imu_status, p->imu_lsb_th, p->imu_lsb_dv, p->C_bc, in.dtheta, in.dvel)) {
-			memset(in.dtheta, 0, sizeof(in.dtheta));   /* no single-IMU fallback: coast on the last rates (FDIR later) */
-			memset(in.dvel, 0, sizeof(in.dvel));
-			st->imu_bad++;
+		/* 1. sensor processing, each IMU: counts -> body increments */
+		for (k = 0; k < LV_N_IMU; k++) {
+			ok[k] = k < p->n_imu && SP_Imu(s->imu_cnt_th[k], s->imu_cnt_dv[k], s->imu_status[k], p->imu_lsb_th, p->imu_lsb_dv,
+			                               p->C_bc[k], dth[k], dv[k]);
+			for (j = 0; j < 3; j++) {
+				raw[k][j] = s->imu_cnt_th[k][j];
+				raw[k][3 + j] = s->imu_cnt_dv[k][j];
+			}
 		}
-		in.st_valid = s->st_new && SP_Star(s->st_q, s->st_status, st->W, p->C_bt, in.st_C);
-		in.st_t = s->st_t;
+		/* 2. FDIR: checks, vote, blend of the healthy units */
+		c->imu_used = FDIR_Imu(&st->fdir, &fc, s->t, dt, dth, dv, ok, (const int (*)[6])raw, in.dtheta, in.dvel, &reconfig);
+		if (reconfig == 1)            /* a unit isolated: the blend changed by up to the units' bias spread */
+			NAV_Reconfig(&st->nav, np.sig_bg0 * 2.0, np.sig_ba0 * 2.0, 1.0);
+		else if (reconfig == 2)       /* degraded: the blend may carry a fault up to the detection thresholds */
+			NAV_Reconfig(&st->nav, p->fd_thr_g[0] * 60.0 / p->fd_win[0], p->fd_thr_a[0] * 60.0 / p->fd_win[0], 100.0);
+		/* 3. navigation: strapdown and covariance */
 		in.coast = p->nav_coast && (st->mode == LV_COAST || st->mode == LV_ORBIT);
-		in.st_bs[0] = p->C_bt[2]; in.st_bs[1] = p->C_bt[5]; in.st_bs[2] = p->C_bt[8];   /* tracker z in body */
-		NAV_Step(&st->nav, &np, &in, p->nav_mode == 2);
+		NAV_Step(&st->nav, &np, &in);
+		/* 4. star trackers: sensor processing, FDIR checks, navigation's gated update, FDIR's verdict */
+		if (p->nav_mode == 2)
+			for (k = 0; k < p->n_st && k < LV_N_ST; k++) {
+				double Cm[9], d2 = 0.0, bs[3], z[3] = {0.0, 0.0, 0.0};
+				int sp_ok = s->st_new[k] && SP_Star(s->st_q[k], s->st_status[k], st->W, p->C_bt[k], Cm), res;
+				if (!FDIR_StarPre(&st->fdir, &fc, k, s->t, s->st_new[k], sp_ok, s->st_t[k]))
+					continue;
+				bs[0] = p->C_bt[k][2]; bs[1] = p->C_bt[k][5]; bs[2] = p->C_bt[k][8];   /* tracker z in body */
+				res = NAV_Star(&st->nav, &np, s->st_t[k], Cm, bs, 0, &d2, z);
+				if (FDIR_StarPost(&st->fdir, &fc, k, s->t, res, d2, z))
+					NAV_Star(&st->nav, &np, s->st_t[k], Cm, bs, 1, &d2, NULL);
+			}
+		/* 5. guidance and control on the estimate */
 		navigated(st, p, s, &sn);
 		gnc_step(st, p, &sn, c);
+		/* telemetry */
 		memcpy(c->nav_r, st->nav.r, sizeof(c->nav_r));
 		memcpy(c->nav_v, st->nav.v, sizeof(c->nav_v));
 		NAV_Cbi(&st->nav, c->nav_Cbi);
@@ -561,6 +634,13 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 		c->nav_fixes = st->nav.n_fix;
 		c->nav_rej = st->nav.n_rej;
 		c->nav_reacq = st->nav.n_reacq;
+		c->imu_ok = c->st_ok = 0;
+		for (k = 0; k < LV_N_IMU; k++)
+			c->imu_ok |= st->fdir.imu_ok[k] << k;
+		for (k = 0; k < LV_N_ST; k++)
+			c->st_ok |= st->fdir.st_ok[k] << k;
+		c->n_ev = st->fdir.n_ev;
+		memcpy(c->ev, st->fdir.ev, sizeof(c->ev));
 	} else
 		gnc_step(st, p, s, c);
 }

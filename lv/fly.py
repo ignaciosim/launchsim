@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 import jsbsim  # noqa: E402
-from fsw import FlightSoftware, MODES, M  # noqa: E402
+from fsw import FlightSoftware, MODES, M, EVENTS, EV_N  # noqa: E402
 
 FT, LBF, SLUG, SLUGFT2, PSF = 0.3048, 4.4482216, 14.5939, 1.35582, 47.880259
 MU, RE, OMEGA = 3.986004418e14, 6378137.0, 7.292115e-5
@@ -41,6 +41,7 @@ IMU = {
 	"nav": {"bg": 0.01 * DEG / 3600, "arw": 0.003 * DEG / 60, "sfg": 5e-6, "ba": 30 * UG, "vrw": 0.01 / 60, "sfa": 50e-6,
 	        "tilt": 30e-6, "az": 0.9e-3},
 	"tactical": {"bg": 1.0 * DEG / 3600, "arw": 0.1 * DEG / 60, "sfg": 100e-6, "ba": 300 * UG, "vrw": 0.05 / 60, "sfa": 300e-6,
+	             "fd": {"g": [1.5e-4, 6e-4], "a": [0.05, 0.5]},      # FDIR thresholds (short, long window) for this grade
 	             "tilt": 300e-6, "az": 1.7e-3},
 }
 STAR = {"cross": 5 * ARCSEC, "bore": 35 * ARCSEC, "period": 0.2, "latency": 0.1, "sun_excl": 30 * DEG, "limb_excl": 15 * DEG,
@@ -114,66 +115,95 @@ def jd_of(utc):
 	return 2451545.0 + (t - datetime.datetime(2000, 1, 1, 12)).total_seconds() / 86400.0
 
 
-class Devices:
-	"""The avionics units as the flight computer sees them.
+FAULTS = {
+	# IMU: kind -> (what it does, unit of the value)
+	"dead": "IMU or tracker: stops (IMU: status invalid; tracker: no messages)",
+	"stuck": "IMU: repeats its last message for ever, status valid",
+	"zero": "IMU: outputs zero pulses, status valid",
+	"bias_g": "IMU: gyro bias step on all axes [deg/h]",
+	"bias_a": "IMU: accelerometer bias step on all axes [mg]",
+	"drift_g": "IMU: gyro bias ramp on all axes [deg/h per s]",
+	"noise": "IMU: noise multiplied [x]",
+	"stale": "tracker: repeats its last message (same time tag)",
+	"bad": "tracker: attitude off by a fixed rotation [deg] (a corrupted catalogue or a bad match)",
+	"tag": "tracker: time tag late by [s] (a clock fault)",
+}
 
-	IMU: angle and velocity pulses in its own case frame, one message per flight-software frame. The true increments
-	come from the motion itself (the inertial velocity change minus gravity is what an accelerometer senses; JSBSim's
-	force sum leaves out the hold-down reaction on the pad), turned into the case frame through the TRUE mounting
-	(nominal plus an unknown misalignment), given the unit's errors (biases and scale factors drawn once, white noise
-	every frame), and quantized into pulses; the fraction of a pulse carries over, as in a real pulse counter.
 
-	Star tracker: every STAR period, the attitude of its own frame relative to J2000, time-tagged at the exposure
-	(STAR latency before delivery), or a status code saying why there is none (fairing on, Sun or Earth in the field
-	of view, rates too high to track)."""
+def parse_fault(spec):
+	"""unit:kind@t[=value], e.g. imu1:bias_g@200=50, st0:bad@600=0.2"""
+	unit, rest = spec.split(":", 1)
+	kind, rest = rest.split("@", 1)
+	t, val = (rest.split("=", 1) + [None])[:2]
+	if kind not in FAULTS or not (unit.startswith("imu") or unit.startswith("st")):
+		raise SystemExit("bad --fault %r: unit imuN or stN, kinds %s" % (spec, ", ".join(FAULTS)))
+	return unit, kind, float(t), float(val) if val is not None else 1.0
 
-	def __init__(self, p, grade, rng, utc):
-		e = IMU[grade]
-		self.e, self.rng = e, rng
+
+class Imu:
+	"""One IMU: angle and velocity pulses in its own case frame, one message per flight-software frame. The true body
+	increments (from the Devices) are turned into the case frame through the TRUE mounting (nominal plus an unknown
+	misalignment), given this unit's errors (biases and scale factors drawn once, white noise every frame), and
+	quantized into pulses; the fraction of a pulse carries over, as in a real pulse counter."""
+
+	def __init__(self, e, rng, C_bc, lsb):
+		self.e, self.rng, self.lsb = e, rng, lsb
 		self.bg, self.ba = rng.normal(0, e["bg"], 3), rng.normal(0, e["ba"], 3)
 		self.sfg, self.sfa = rng.normal(0, e["sfg"], 3), rng.normal(0, e["sfa"], 3)
-		self.C_bc = np.array(p.C_bc[:]).reshape(3, 3) @ rotvec(rng.normal(0, MOUNT_SIG, 3))   # true case -> body
-		self.C_bt = np.array(p.C_bt[:]).reshape(3, 3) @ rotvec(rng.normal(0, MOUNT_SIG, 3))   # true tracker -> body
-		self.lsb = (p.imu_lsb_th, p.imu_lsb_dv)
-		jd = jd_of(utc)
-		self.W = frame_j2000(jd)                                     # J2000 -> inertial (truth)
-		self.sun = self.W @ sun_j2000(jd)
-		self.dth, self.dv, self.prev = np.zeros(3), np.zeros(3), None
+		self.C_bc = C_bc @ rotvec(rng.normal(0, MOUNT_SIG, 3))     # true case -> body
 		self.res_th, self.res_dv = np.zeros(3), np.zeros(3)
-		self.hist = []                                               # (t, C_bi, w, r, fairing_off) per frame
-		self.t_st = -1e9
-		self.why = {}
+		self.faults, self.last = [], (np.zeros(3, int), np.zeros(3, int))
 
-	def plant_step(self, r, v, C, w):
-		"""after each plant step: the true body increments (trapezoid on the rates, gravity at mid-step)"""
-		if self.prev is not None:
-			r0, v0, C0, w0 = self.prev
-			self.dth += 0.5 * (w0 + w) * DT
-			self.dv += 0.5 * (C0 + C).T @ ((v - v0) - grav(0.5 * (r0 + r)) * DT)
-		self.prev = (r, v, C, w)
-
-	def imu(self, dt):
+	def message(self, t, dt, dth, dv):
+		"""(angle counts, velocity counts, status)"""
 		e, rng = self.e, self.rng
-		th_c, dv_c = self.C_bc.T @ self.dth, self.C_bc.T @ self.dv
-		self.dth[:], self.dv[:] = 0.0, 0.0
+		f = {k: (t0, v) for k, t0, v in self.faults if t >= t0}
+		if "dead" in f:
+			return np.zeros(3, int), np.zeros(3, int), 0
+		if "stuck" in f:
+			return self.last[0], self.last[1], 1
+		th_c, dv_c = self.C_bc.T @ dth, self.C_bc.T @ dv
 		if dt > 0:
-			th_c = (1 + self.sfg) * th_c + self.bg * dt + rng.normal(0, e["arw"] * math.sqrt(dt), 3)
-			dv_c = (1 + self.sfa) * dv_c + self.ba * dt + rng.normal(0, e["vrw"] * math.sqrt(dt), 3)
+			kn = f["noise"][1] if "noise" in f else 1.0
+			bg = self.bg + (f["bias_g"][1] * DEG / 3600 if "bias_g" in f else 0.0) \
+			     + (f["drift_g"][1] * DEG / 3600 * (t - f["drift_g"][0]) if "drift_g" in f else 0.0)
+			ba = self.ba + (f["bias_a"][1] * 1e-3 * 9.80665 if "bias_a" in f else 0.0)
+			th_c = (1 + self.sfg) * th_c + bg * dt + kn * rng.normal(0, e["arw"] * math.sqrt(dt), 3)
+			dv_c = (1 + self.sfa) * dv_c + ba * dt + kn * rng.normal(0, e["vrw"] * math.sqrt(dt), 3)
+		if "zero" in f:
+			th_c, dv_c = 0 * th_c, 0 * dv_c
 		a_th, a_dv = self.res_th + th_c, self.res_dv + dv_c
 		n_th, n_dv = np.round(a_th / self.lsb[0]), np.round(a_dv / self.lsb[1])
 		self.res_th, self.res_dv = a_th - n_th * self.lsb[0], a_dv - n_dv * self.lsb[1]
-		return n_th.astype(int), n_dv.astype(int)
+		self.last = (n_th.astype(int), n_dv.astype(int))
+		return self.last[0], self.last[1], 1
 
-	def star(self, t, C, w, r, fairing_off):
+
+class Tracker:
+	"""One star tracker: every STAR period, the attitude of its own frame relative to J2000, time-tagged at the
+	exposure (STAR latency before delivery), or a status code saying why there is none (fairing on, Sun or Earth in
+	the field of view, rates too high to track)."""
+
+	def __init__(self, rng, C_bt, W, sun, phase):
+		self.rng, self.W, self.sun = rng, W, sun
+		self.C_bt = C_bt @ rotvec(rng.normal(0, MOUNT_SIG, 3))     # true tracker -> body
+		self.t_st = -1e9 + phase
+		self.phase = phase
+		self.why = {}
+		self.faults, self.last = [], (0, 0.0, None)
+
+	def message(self, t, hist):
 		"""(new message, status, time tag, quaternion tracker -> J2000)"""
-		self.hist.append((t, C, w, r, fairing_off))
-		if len(self.hist) > 120:
-			self.hist.pop(0)
+		f = {k: (t0, v) for k, t0, v in self.faults if t >= t0}
 		if t - self.t_st < STAR["period"] - 1e-9:
 			return 0, 0, 0.0, None
 		self.t_st = t
+		if "dead" in f:
+			return 0, 0, 0.0, None
+		if "stale" in f and self.last[2] is not None:
+			return (1,) + self.last
 		te = t - STAR["latency"]
-		h = min(self.hist, key=lambda x: abs(x[0] - te))
+		h = min(hist, key=lambda x: abs(x[0] - te))
 		if abs(h[0] - te) > 0.01:
 			return 0, 0, 0.0, None
 		_, C, w, r, fairing_off = h
@@ -189,11 +219,62 @@ class Devices:
 		elif np.linalg.norm(w) > STAR["rate_max"]:
 			reason = "rate"
 		self.why[reason] = self.why.get(reason, 0) + 1
+		tag = h[0] + (f["tag"][1] if "tag" in f else 0.0)
 		if reason:
-			return 1, ST_CODES[reason], h[0], None
+			return 1, ST_CODES[reason], tag, None
 		nu = self.rng.normal(0, 1, 3) * np.array([STAR["cross"], STAR["cross"], STAR["bore"]])   # tracker axes
+		if "bad" in f:
+			nu = nu + np.array([1.0, 0.6, 0.0]) / math.hypot(1.0, 0.6) * f["bad"][1] * DEG
 		C_it = C @ self.C_bt @ rotvec(nu)                            # measured tracker -> inertial
-		return 1, 0, h[0], C2q(self.W.T @ C_it)
+		self.last = (0, tag, C2q(self.W.T @ C_it))
+		return (1,) + self.last
+
+
+class Devices:
+	"""The avionics units as the flight computer sees them: n_imu IMUs and n_st star trackers, each with its own
+	errors and mounting. The true increments come from the motion itself (the inertial velocity change minus gravity
+	is what an accelerometer senses; JSBSim's force sum leaves out the hold-down reaction on the pad); all IMUs sit
+	on one plate near the centre of mass (no lever arm between them). Faults are scheduled per unit (--fault)."""
+
+	def __init__(self, p, grade, rng, utc, faults=()):
+		e = IMU[grade]
+		jd = jd_of(utc)
+		self.W = frame_j2000(jd)                                     # J2000 -> inertial (truth)
+		self.sun = self.W @ sun_j2000(jd)
+		lsb = (p.imu_lsb_th, p.imu_lsb_dv)
+		self.imus = [Imu(e, rng, np.array(p.C_bc[k][:]).reshape(3, 3), lsb) for k in range(p.n_imu)]
+		self.sts = [Tracker(rng, np.array(p.C_bt[k][:]).reshape(3, 3), self.W, self.sun, 0.1 * k) for k in range(p.n_st)]
+		for unit, kind, t, val in faults:
+			lst = self.imus if unit.startswith("imu") else self.sts
+			k = int(unit[3:] if unit.startswith("imu") else unit[2:])
+			if k >= len(lst):
+				raise SystemExit("--fault %s: no such unit" % unit)
+			lst[k].faults.append((kind, t, val))
+		self.dth, self.dv, self.prev = np.zeros(3), np.zeros(3), None
+		self.hist = []                                               # (t, C_bi, w, r, fairing_off) per frame
+
+	def plant_step(self, r, v, C, w):
+		"""after each plant step: the true body increments (trapezoid on the rates, gravity at mid-step)"""
+		if self.prev is not None:
+			r0, v0, C0, w0 = self.prev
+			self.dth += 0.5 * (w0 + w) * DT
+			self.dv += 0.5 * (C0 + C).T @ ((v - v0) - grav(0.5 * (r0 + r)) * DT)
+		self.prev = (r, v, C, w)
+
+	def frame(self, s, t, dt, C, w, r, fairing_off):
+		"""fill the flight computer's input messages for this frame"""
+		for k, u in enumerate(self.imus):
+			th, dv, ok = u.message(t, dt, self.dth, self.dv)
+			s.imu_cnt_th[k][:], s.imu_cnt_dv[k][:], s.imu_status[k] = th.tolist(), dv.tolist(), ok
+		self.dth[:], self.dv[:] = 0.0, 0.0
+		self.hist.append((t, C, w, r, fairing_off))
+		if len(self.hist) > 120:
+			self.hist.pop(0)
+		for k, u in enumerate(self.sts):
+			new, code, tt, q = u.message(t, self.hist)
+			s.st_new[k], s.st_status[k], s.st_t[k] = new, code, tt
+			if q is not None:
+				s.st_q[k][:] = q.tolist()
 
 
 def Rz(a):
@@ -317,7 +398,7 @@ class Plant:
 COLS = ["t_s", "mode", "alt_km", "downrange_km", "v_inertial_mps", "v_air_mps", "mach", "qbar_kpa", "alpha_deg", "beta_deg",
         "theta_deg", "att_err_deg", "gimbal_pitch_deg", "gimbal_yaw_deg", "rcs_roll_nm", "rcs_pitch_nm", "rcs_yaw_nm", "roll_rate_dps", "mass_kg",
         "thrust_kn", "accel_g", "tgo_s", "vn_mps", "perigee_km", "apogee_km", "incl_deg", "r_alt_km", "sma_alt_km", "throttle", "blend", "peg_limited",
-        "nav_pos_err_m", "nav_vel_err_mps", "nav_att_err_deg", "nav_sig_pos_m", "nav_sig_vel_mps", "nav_sig_att_deg", "st_status", "nav_fixes"]
+        "nav_pos_err_m", "nav_vel_err_mps", "nav_att_err_deg", "nav_sig_pos_m", "nav_sig_vel_mps", "nav_sig_att_deg", "st_status", "nav_fixes", "imu_ok", "st_ok", "imu_used"]
 
 
 def main():
@@ -334,6 +415,11 @@ def main():
 	ap.add_argument("--imu", choices=sorted(IMU), default="nav", help="IMU grade (sets the unit's errors and the filter's model of them)")
 	ap.add_argument("--seed", type=int, default=1, help="random draw of the unit errors, alignment and noise")
 	ap.add_argument("--utc", default="2027-03-20T22:00:00Z", help="launch time (sets the Sun and the J2000 frame)")
+	ap.add_argument("--fault", action="append", default=[], metavar="UNIT:KIND@T[=VALUE]",
+	                help="inject a fault, e.g. imu1:bias_g@200=50 or st0:bad@600=0.2 (units imu0..2, st0..1); kinds: "
+	                + "; ".join("%s = %s" % kv for kv in FAULTS.items()))
+	ap.add_argument("--imus", type=int, default=3, help="IMUs fitted (1-3)")
+	ap.add_argument("--trackers", type=int, default=2, help="star trackers fitted (0-2)")
 	a = ap.parse_args()
 	over = {"target_alt": a.alt * 1e3, "insert_peri": a.peri * 1e3, "target_incl": a.incl}
 	for kv in a.set:
@@ -344,13 +430,17 @@ def main():
 		e = IMU[a.imu]
 		over.update({"nav_mode": 1 if a.nav == "inertial" else 2, "jd0": jd_of(a.utc),
 		             "nav_sig_tilt0": e["tilt"], "nav_sig_az0": e["az"], "nav_sig_bg0": e["bg"], "nav_sig_ba0": e["ba"],
-		             "nav_arw": e["arw"], "nav_vrw": e["vrw"]})
-	fsw = FlightSoftware(**{k: (int(v) if k in ("nav_mode", "nav_nutation", "southward", "st_rej_max", "nav_coast") else v) for k, v in over.items()})
+		             "nav_arw": e["arw"], "nav_vrw": e["vrw"], "n_imu": a.imus, "n_st": a.trackers})
+	ints = ("nav_mode", "nav_nutation", "southward", "st_rej_max", "nav_coast", "n_imu", "n_st", "fd_persist", "fd_stuck_n")
+	fsw = FlightSoftware(**{k: (int(v) if k in ints else v) for k, v in over.items()})
+	if a.nav != "truth" and "fd" in IMU[a.imu]:                     # FDIR thresholds for this IMU grade
+		fd = IMU[a.imu]["fd"]
+		fsw.p.fd_thr_g[:], fsw.p.fd_thr_a[:] = fd["g"], fd["a"]
 	plant = Plant()
 	plant.sense(fsw.s)
 	if a.nav != "truth":
 		rng = np.random.default_rng(a.seed)
-		dev = Devices(fsw.p, a.imu, rng, a.utc)
+		dev = Devices(fsw.p, a.imu, rng, a.utc, [parse_fault(x) for x in a.fault])
 		r_, v_, C_, w_ = plant.truth()
 		dev.plant_step(r_, v_, C_, w_)
 		# pad alignment: levelling leaves a small tilt, gyrocompassing (or an optical transfer) an azimuth error
@@ -368,20 +458,21 @@ def main():
 	stats = {"qmax": (0.0, 0.0), "alpha_q": 0.0, "gimbal": 0.0, "att": 0.0, "g": (0.0, 0.0), "att2": (0.0, 0.0), "limited": False, "thr": (1.0, 0.0)}
 	t_peg = None
 	c = fsw.c
+	n_ev, fdir_log = 0, []
 	while True:
 		f = plant.f
 		if step % CTRL_EVERY == 0:
 			plant.sense(fsw.s)
 			if dev:
-				th, dv = dev.imu(fsw.s.t - t_frame)
-				t_frame = fsw.s.t
-				fsw.s.imu_cnt_th[:], fsw.s.imu_cnt_dv[:], fsw.s.imu_status = th.tolist(), dv.tolist(), 1
 				r_, v_, C_, w_ = plant.truth()
-				new, code, tt, q = dev.star(fsw.s.t, C_, w_, r_, plant.fairing_off)
-				fsw.s.st_new, fsw.s.st_status, fsw.s.st_t = new, code, tt
-				if q is not None:
-					fsw.s.st_q[:] = q.tolist()
+				dev.frame(fsw.s, fsw.s.t, fsw.s.t - t_frame, C_, w_, r_, plant.fairing_off)
+				t_frame = fsw.s.t
 			c = fsw.step()
+			if dev and c.n_ev > n_ev:
+				for k in range(n_ev, c.n_ev):
+					ev = c.ev[k % EV_N]
+					fdir_log.append((ev.t, EVENTS.get(ev.code, str(ev.code)), ev.unit, ev.val))
+				n_ev = c.n_ev
 			if c.mode != last_mode:
 				events.append((fsw.s.t, MODES[c.mode]))
 				last_mode = c.mode
@@ -437,8 +528,8 @@ def main():
 			             math.sqrt(sum((f["forces/fb%s-total-lbs" % k] * LBF / m) ** 2 for k in "xyz")) / 9.80665,
 			             c.tgo, c.vn, pe, apo, inc, (np.linalg.norm(r) - RE) / 1e3, (pe + apo) / 2.0,
 			             c.throttle[1] if c.mode >= M["PEG"] else c.throttle[0], c.blend, c.peg_limited]
-			            + (list(nav_errors(c, plant)) + [c.nav_sig[0], c.nav_sig[1], math.degrees(c.nav_sig[2]), fsw.s.st_status if fsw.s.st_new else -1, c.nav_fixes]
-			               if dev else [float("nan")] * 6 + [-1, 0]))
+			            + (list(nav_errors(c, plant)) + [c.nav_sig[0], c.nav_sig[1], math.degrees(c.nav_sig[2]), (fsw.s.st_status[0] if fsw.s.st_new[0] else -1), c.nav_fixes, c.imu_ok, c.st_ok, c.imu_used]
+			               if dev else [float("nan")] * 6 + [-1, 0, 0, 0, 0]))
 			next_rec += 0.5
 		if t >= a.tmax or (t_cut is not None and t >= t_cut + a.coast):
 			break
@@ -461,8 +552,17 @@ def main():
 		stats["g"][0], stats["g"][1], stats["thr"][0], stats["thr"][1], stats["att2"][0], stats["att2"][1],
 		"; PEG WAS PROPELLANT-LIMITED (target out of reach)" if stats["limited"] else ""))
 	if dev:
-		print("navigation: %s, %s-grade IMU, seed %d; star fixes used %d, rejected %d, attitude re-acquisitions %d; tracker messages: %s" % (
-			a.nav, a.imu, a.seed, c.nav_fixes, c.nav_rej, c.nav_reacq, ", ".join("%s %d" % (k or "valid", n) for k, n in sorted(dev.why.items(), key=lambda x: -x[1]))))
+		print("navigation: %s, %d x %s-grade IMU, %d tracker(s), seed %d; star fixes used %d, rejected %d, attitude re-acquisitions %d" % (
+			a.nav, a.imus, a.imu, a.trackers, a.seed, c.nav_fixes, c.nav_rej, c.nav_reacq))
+		for k, u in enumerate(dev.sts):
+			print("  tracker %d messages: %s" % (k, ", ".join("%s %d" % (w or "valid", n) for w, n in sorted(u.why.items(), key=lambda x: -x[1]))))
+		for x in a.fault:
+			print("  fault injected: %s" % x)
+		print("  FDIR: IMUs healthy %s, trackers healthy %s; %d event(s)%s" % (
+			[k for k in range(a.imus) if c.imu_ok >> k & 1], [k for k in range(a.trackers) if c.st_ok >> k & 1], len(fdir_log),
+			"" if fdir_log else " (none)"))
+		for t_, name, unit, val in fdir_log[:40]:
+			print("    T+%8.2f  %-13s unit %2d  value %.4g" % (t_, name, unit, val))
 		for k in ("STAGING", "SEP2", "CIRC", "ORBIT"):
 			if k in nav_at:
 				print("  nav error at %-8s position %8.1f m, velocity %6.2f m/s, attitude %7.4f deg" % ((k,) + nav_at[k]))

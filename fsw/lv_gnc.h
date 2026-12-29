@@ -27,6 +27,8 @@
 #ifndef LV_GNC_H
 #define LV_GNC_H
 
+#include "lv_fdir.h"   /* LV_N_IMU, LV_N_ST, LvEvent */
+
 enum { LV_PAD = 0, LV_VERTICAL, LV_KICK, LV_GRAVITY_TURN, LV_STAGING, LV_PEG, LV_SEP2, LV_COAST, LV_CIRC, LV_ORBIT };
 
 typedef struct {
@@ -45,14 +47,14 @@ typedef struct {
 	double lat0;         /* launch site geocentric latitude [rad] (used by LV_Init) */
 	double prop[3];      /* usable propellant left per stage [kg] (tank gauging) */
 	/* raw device messages for the navigation (nav_mode > 0), as the units deliver them */
-	int imu_cnt_th[3];           /* IMU: angle pulses this frame, case axes (x lsb_th) */
-	int imu_cnt_dv[3];           /* IMU: velocity pulses this frame, case axes (x lsb_dv) */
-	int imu_status;              /* IMU: bit 0 = data valid */
+	int imu_cnt_th[LV_N_IMU][3]; /* IMU k: angle pulses this frame, case axes (x lsb_th) */
+	int imu_cnt_dv[LV_N_IMU][3]; /* IMU k: velocity pulses this frame, case axes (x lsb_dv) */
+	int imu_status[LV_N_IMU];    /* IMU k: bit 0 = data valid */
 	double Cbi_align[9];         /* attitude from the pad alignment (used by LV_Init) */
-	int st_new;                  /* star tracker: a message arrived this frame */
-	int st_status;               /* ... 0 = attitude valid; 1 no stars (fairing on), 2 Sun, 3 Earth, 4 rate too high */
-	double st_t;                 /* ... time tag of the exposure [s] */
-	double st_q[4];              /* ... tracker frame -> J2000 quaternion, scalar first */
+	int st_new[LV_N_ST];         /* star tracker k: a message arrived this frame */
+	int st_status[LV_N_ST];      /* ... 0 = attitude valid; 1 no stars (fairing on), 2 Sun, 3 Earth, 4 rate too high */
+	double st_t[LV_N_ST];        /* ... time tag of the exposure [s] */
+	double st_q[LV_N_ST][4];     /* ... tracker frame -> J2000 quaternion, scalar first */
 } LvSensors;
 
 typedef struct {
@@ -76,6 +78,11 @@ typedef struct {
 	double nav_sig[3];       /* filter 1-sigma: position [m], velocity [m/s], attitude [rad] (RSS of the 3 axes) */
 	int nav_fixes, nav_rej;  /* star fixes used, rejected */
 	int nav_reacq;           /* attitude re-acquisitions after consecutive rejections */
+	/* FDIR telemetry */
+	int imu_ok, st_ok;       /* healthy units, bit k = unit k */
+	int imu_used;            /* IMUs blended this frame */
+	int n_ev;                /* events so far; the last LV_EV_N are in ev[n % LV_EV_N] */
+	LvEvent ev[LV_EV_N];
 } LvCommands;
 
 typedef struct {
@@ -118,8 +125,9 @@ typedef struct {
 	/* navigation (lv_nav.h) */
 	int nav_mode;            /* 0: truth; 1: inertial only; 2: stellar-inertial (star-tracker updates) */
 	/* mission data load: unit mountings, scale factors, launch epoch */
-	double C_bc[9];          /* IMU case -> body, nominal (row-major) */
-	double C_bt[9];          /* star tracker frame -> body, nominal; the boresight is the tracker's z axis */
+	int n_imu, n_st;         /* units fitted (1..LV_N_IMU, 0..LV_N_ST) */
+	double C_bc[LV_N_IMU][9];    /* IMU case -> body, nominal (row-major) */
+	double C_bt[LV_N_ST][9];     /* star tracker frame -> body, nominal; the boresight is the tracker's z axis */
 	double imu_lsb_th, imu_lsb_dv;   /* IMU pulse weights [rad, m/s] */
 	double jd0;              /* Julian date (UTC) of T0: fixes J2000 -> the launch inertial frame */
 	int nav_nutation;        /* include the main nutation term in that conversion */
@@ -127,7 +135,13 @@ typedef struct {
 	double nav_arw, nav_vrw, nav_bg_rw, nav_ba_rw;
 	double st_sig_cross, st_sig_bore, st_period, st_gate;
 	double nav_sig_mis, st_sig_mount;
-	int st_rej_max;
+	int st_rej_max;          /* FDIR: consecutive rejections of a tracker before deciding (isolate or re-acquire) */
+	/* FDIR (lv_fdir.h) */
+	int fd_win[2];           /* IMU cross-channel windows, short and long [frames] */
+	double fd_thr_g[2], fd_thr_a[2];   /* ... thresholds on the window sums [rad, m/s] */
+	int fd_persist, fd_stuck_n;
+	double fd_rate_max, fd_acc_max, st_age_max;
+	double st_xgate, st_hold;    /* tracker-to-tracker agreement [rad]; longest wait for a second opinion [s] */
 	int nav_coast;           /* ignore the accelerometers in the unpowered coast (COAST, ORBIT) */
 } LvParams;
 
