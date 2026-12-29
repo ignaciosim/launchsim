@@ -4763,8 +4763,17 @@ those fields and draws the world around it. Three pieces make it work here:
 
 ![The FlightGear models](docs/fg_models.png)
 
-*The generated models, drawn from the AC3D file FlightGear loads: the launcher with all its parts (in a replay, the
-plumes, the fairing and the stages appear and disappear as they do in flight) and the spaceplane, gear down.*
+*The generated models, drawn from the AC3D file FlightGear loads: the launcher at lift-off (in a replay, the plumes,
+the fairing and the stages appear and disappear as they do in flight); the top of stage 2 after the fairing has gone,
+with the spaceplane folded on it; the spaceplane, gear down.*
+
+**The payload.** In the simulation of the spaceplane's launch (13), the spaceplane is represented by the masses of
+the old payload and kick stage (210 kg together), and the kick stage's 150 N engine plays the spaceplane's own
+engine for the circularisation. The picture follows the mission, not the stand-in: the launcher carries the
+spaceplane folded in its fairing (fins flat over its back, rudder folded sideways, as in 13's fairing sketch), and
+the circularisation plume comes from the spaceplane's base. The replay chooses the payload by itself (the spaceplane
+when a spaceplane log is played too, or when the launch went to 45°; otherwise the 500 km launch's satellite on its
+kick stage), and `--payload` overrides it.
 
 **One model, many states.** The native-FDM structure was made for aeroplanes: it has no field for "stage 1 has
 separated". It does have fields that FlightGear writes into properties a model can animate on, so the replay uses
@@ -4776,6 +4785,7 @@ them as carriers, and the model's animations read them back:
 | fuel tanks 0, 1, 2 | launcher: stage 1, stage 2, the fairing: 1 while attached |
 | engines 0, 1, 2, rpm | launcher: thrust of stage 1, stage 2 and the kick stage [kN]: each plume shows while its engine burns |
 | engine 3, exhaust-gas temperature | launcher: the CG station [m from the nose] |
+| engine 0, cylinder-head temperature | launcher: the payload, 0 a satellite on its kick stage (the 500 km launch), 1 the spaceplane folded in the fairing (the 400 km launch of chapter 13) |
 | surface positions (elevator, trim tab, flaps, ailerons, rudder) | spaceplane: the upper and lower body flaps, the elevons and the rudder, in degrees |
 | gear position, weight on wheels | spaceplane: the landing gear |
 

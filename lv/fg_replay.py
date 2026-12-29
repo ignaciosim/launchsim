@@ -106,7 +106,7 @@ class Placement:
 		return la, lo, h - self.sim["elev"] + elev, psi, vn, ve, elev
 
 
-def packets(d, pl, pad_dh=0.0):
+def packets(d, pl, pad_dh=0.0, payload=0.0):
 	"""yield (t, h, packet) for every frame of a replay log"""
 	sp = d["kind"] == "spaceplane"
 	n = len(d["t"])
@@ -132,7 +132,8 @@ def packets(d, pl, pad_dh=0.0):
 		else:
 			rpm = [g("thr0"), g("thr1"), g("thr2"), 0.0]
 			egt, tanks = [0.0, 0.0, 0.0, g("cg")], [g("s1"), g("s2"), g("fairing"), 0.0]
-		vals += rpm + [0.0] * 8 + egt + [0.0] * 20                    # rpm, fuel flow, fuel px, egt, then cht..oil px
+		cht = [0.0 if sp else payload, 0.0, 0.0, 0.0]
+		vals += rpm + [0.0] * 8 + egt + cht + [0.0] * 16              # rpm, fuel flow, fuel px, egt, cht, then mp..oil px
 		vals += [4] + tanks
 		wow = int(sp and g("wow") > 0.5)
 		gear = g("gear") if sp else 0.0
@@ -161,13 +162,22 @@ def main():
 	                help="raise the launch log by this much [m] to stand on FlightGear's pad (default: FlightGear's ground at Mahia "
 	                     "LC-1, 85.2 m as measured over its web interface, less the simulation's 30 m)")
 	ap.add_argument("--rate", type=float, default=30.0, help="most packets per second of wall time")
+	ap.add_argument("--payload", choices=("auto", "spaceplane", "satellite"), default="auto",
+	                help="what the launcher carries: the spaceplane folded in the fairing (the 400 km launch of chapter 13) or a "
+	                     "satellite on a kick stage (the 500 km launch); auto: the spaceplane if a spaceplane log is also given, "
+	                     "or if the launch went to 45 deg")
 	ap.add_argument("--loop", action="store_true")
 	a = ap.parse_args()
 	pl = Placement()
 	seq = []
-	for k, path in enumerate(a.logs):
-		d = replay.load(path)
-		frames = list(packets(d, pl, a.pad_dh))
+	logs = [replay.load(p) for p in a.logs]
+	if a.payload == "auto":
+		sp_given = any(d["kind"] == "spaceplane" for d in logs)
+		incl45 = any(d["kind"] == "launcher" and 40.0 < abs(float(d["lat"].min())) < 50.0 for d in logs)   # reaches 45 deg S
+		a.payload = "spaceplane" if sp_given or incl45 else "satellite"
+	print("launcher payload: %s" % a.payload, flush=True)
+	for k, (path, d) in enumerate(zip(a.logs, logs)):
+		frames = list(packets(d, pl, a.pad_dh, 1.0 if a.payload == "spaceplane" else 0.0))
 		if k == 0 and a.start is not None:
 			frames = [x for x in frames if x[0] >= a.start]
 		if k == len(a.logs) - 1 and a.end is not None:

@@ -9,6 +9,8 @@ as ordinary properties:
                                             fields as fuel weight: 1 gallon arrives as 6.3 lb)
   /consumables/fuel/tank[0..2]/level-lbs    launcher: stage 1, stage 2, fairing still attached (1) or gone (0)
   /engines/engine[0..2]/rpm                 launcher: thrust of stage 1, stage 2, kick stage [kN] (plumes)
+  /engines/engine[0]/cht-degf               launcher: the payload, 0 a satellite on its kick stage, 1 the spaceplane
+                                            (folded in the fairing; its own engine circularises)
   /engines/engine[3]/egt-degf               launcher: CG station from the nose [m] (the model is drawn about the
                                             CG, which moves aft-to-fore by metres as propellant burns and stages go)
   /surface-positions/*                      spaceplane: the seven surfaces in degrees (see SURF_PROPS)
@@ -123,12 +125,19 @@ class Model:
 		body_of_revolution(self.obj("LV_Plume2"), [x_s2_end + 0.9, x_s2_end + 4.0, x_s2_end + 14.0], [0.40, 1.0, 3.0], MAT["plume"], n=16,
 		                   caps=(False, False))
 		body_of_revolution(self.obj("LV_Plume3"), [3.5, 4.5, 7.0], [0.15, 0.3, 0.7], MAT["plume"], n=12, caps=(False, False))
+		# the spaceplane as the payload (README 13): folded in the fairing, its base on stage 2's forward end (3.15 m), fins
+		# flat over its back, rudder folded sideways. In the simulation it is the payload and kick-stage masses, and the
+		# kick stage's 150 N engine plays the spaceplane's own engine for the circularisation.
+		x0 = 3.15 - sp.LENGTH
+		self._sp_body(self.obj("LV_SP_Body"), x0)
+		o = self.obj("LV_SP_Surf")
+		for name, c in sp.surfaces(folded=True):
+			o.poly(o.add([np.array(p) + [x0, 0, 0] for p in c]), MAT["surf"] if name.split("_")[0] not in ("fin",) else MAT["white"])
+		body_of_revolution(self.obj("LV_SP_Plume"), [3.15, 3.8, 6.4], [0.06, 0.25, 0.6], MAT["plume"], n=12, caps=(False, False))
 		return x_s2_end
 
-	# ------------------------------------------------------------------ the spaceplane (x from the CG)
-	def spaceplane(self):
-		dx = -sp.X_CG
-		o = self.obj("SP_Body")
+	def _sp_body(self, o, dx):
+		"""the spaceplane's body, nose at x = dx (lv/spaceplane.py's cross-sections)"""
 		s = (1 - np.cos(np.linspace(0, math.pi, 36))) / 2
 		phi = np.linspace(0, 2 * math.pi, 40, endpoint=False)
 		loops = []
@@ -138,8 +147,13 @@ class Model:
 		nose = o.add([(dx, 0.0, 0.0)])[0]
 		o.loft(loops, MAT["white"], cap_start=False, cap_end=True)
 		first = list(range(1, 1 + len(phi)))
-		for k in range(len(phi)):                          # nose cone: a fan from the tip to the first ring
+		for k in range(len(phi)):                          # nose cap: a fan from the tip to the first ring
 			o.poly([nose, first[k], first[(k + 1) % len(phi)]], MAT["tile"])
+
+	# ------------------------------------------------------------------ the spaceplane (x from the CG)
+	def spaceplane(self):
+		dx = -sp.X_CG
+		self._sp_body(self.obj("SP_Body"), dx)
 		hinges = {}
 		for name, c in sp.surfaces():
 			c = [np.array(p) + [dx, 0, 0] for p in c]
@@ -214,14 +228,18 @@ def model_xml(hinges):
 	# in level-lbs; level-gal_us stays 0 (the tanks have no density). So 1 arrives as 6.3, and the threshold is 3.
 	veh = "/consumables/fuel/tank[3]/level-lbs"
 	tank = lambda i: "/consumables/fuel/tank[%d]/level-lbs" % i
-	lv = ["LV_Fairing", "LV_Payload", "LV_Kick", "LV_Stage2", "LV_Stage1", "LV_Plume1", "LV_Plume2", "LV_Plume3"]
+	lv = ["LV_Fairing", "LV_Payload", "LV_Kick", "LV_Stage2", "LV_Stage1", "LV_Plume1", "LV_Plume2", "LV_Plume3",
+	      "LV_SP_Body", "LV_SP_Surf", "LV_SP_Plume"]
+	pay = "/engines/engine[0]/cht-degf"                    # launcher payload: 0 a satellite on a kick stage, 1 the spaceplane
 	spo = ["SP_Body", "SP_fin_r", "SP_fin_l", "SP_Gear"] + [h[0] for h in hinges.values()]
 	x = ""
 	x += _select(lv, "            %s\n" % _lt(veh, 3.0))
 	x += _select(spo, "            %s\n" % _gt(veh, 3.0))
 	for objs, i in ((["LV_Stage1", "LV_Plume1"], 0), (["LV_Stage2", "LV_Plume2"], 1), (["LV_Fairing"], 2)):
 		x += _select(objs, "            %s\n" % _gt(tank(i), 3.0))
-	for o, i in (("LV_Plume1", 0), ("LV_Plume2", 1), ("LV_Plume3", 2)):
+	x += _select(["LV_Payload", "LV_Kick", "LV_Plume3"], "            %s\n" % _lt(pay, 0.5))
+	x += _select(["LV_SP_Body", "LV_SP_Surf", "LV_SP_Plume"], "            %s\n" % _gt(pay, 0.5))
+	for o, i in (("LV_Plume1", 0), ("LV_Plume2", 1), ("LV_Plume3", 2), ("LV_SP_Plume", 2)):
 		x += _select([o], "            %s\n" % _gt("/engines/engine[%d]/rpm" % i, 0.01))
 	x += ("    <animation>\n        <type>translate</type>\n%s        <property>/engines/engine[3]/egt-degf</property>\n"
 	      "        <factor>-1</factor>\n        <axis><x>1</x><y>0</y><z>0</z></axis>\n    </animation>\n") % "".join(
@@ -299,8 +317,8 @@ def preview(m, path):
 	draw(ax, ["LV_Fairing", "LV_Stage2", "LV_Stage1", "LV_Plume1"])
 	setup(ax, (15, 0, 0), 15, 12, -70, "lift-off: stage 1 burning (18 m, 1.2 m across)")
 	ax = fig.add_axes([0.33, 0.0, 0.36, 0.95], projection="3d")
-	draw(ax, ["LV_Payload", "LV_Kick", "LV_Stage2", "LV_Plume2"])
-	setup(ax, (9, 0, 0), 9, 12, -70, "after staging and fairing jettison: stage 2 burning")
+	draw(ax, ["LV_SP_Body", "LV_SP_Surf", "LV_Stage2"])
+	setup(ax, (2.6, 0, 0), 1.7, 25, -125, "after the fairing: the spaceplane folded on stage 2 (close-up)")
 	ax = fig.add_axes([0.66, 0.0, 0.34, 0.95], projection="3d")
 	draw(ax, [n for n in objs if n.startswith("SP_")])
 	setup(ax, (0, 0, 0), 1.05, 22, -130, "the spaceplane, gear down (1.95 m long)")
