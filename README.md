@@ -4772,7 +4772,7 @@ them as carriers, and the model's animations read them back:
 
 | Field (FlightGear property) | Carries |
 |---|---|
-| fuel tank 3 (`/consumables/fuel/tank[3]/level-gal_us`) | which vehicle: 0 the launcher, 1 the spaceplane |
+| fuel tank 3 (`/consumables/fuel/tank[3]/level-lbs`) | which vehicle: 0 the launcher, 1 the spaceplane. FlightGear takes the tank fields as gallons of fuel and stores their weight, so a 1 arrives as 6.3 lb: found on the first replay, by reading FlightGear's properties back over its web interface |
 | fuel tanks 0, 1, 2 | launcher: stage 1, stage 2, the fairing: 1 while attached |
 | engines 0, 1, 2, rpm | launcher: thrust of stage 1, stage 2 and the kick stage [kN]: each plume shows while its engine burns |
 | engine 3, exhaust-gas temperature | launcher: the CG station [m from the nose] |
@@ -4793,7 +4793,13 @@ simulation assumes.
 **The runway is moved onto a real one.** launchsim's runway (land.py) is a generic 2.5 km strip at 31.0° S,
 136.8° E, heading 000°, at sea level: a sensible spot for a return site, in the South Australian desert, but in
 FlightGear's scenery just ground. 17 km to the south is a real runway of the same kind: **Woomera's 18/36**,
-2372 m by 45 m, 006° true, 548 ft at the 36 threshold (from the public OurAirports data). The replay places
+2372 m by 45 m, 006° true (from the public OurAirports data). Its elevation came from FlightGear itself: on the
+first replay the spaceplane rolled out 2.9 m under the runway, because the published 548 ft (167.0 m) is not what
+FlightGear's scenery has. Reading `/position/ground-elev-m` back over FlightGear's web interface while the
+spaceplane rolled out gave 169.06 m at the threshold and 168.93 m at 1034 m. The wheels still dipped into the
+surface by up to 0.25 m: FlightGear's runway is not straight but has a 0.35 m hump 400 m in. A survey taken the same
+way through a whole touchdown and rollout (every 0.25 s) is now the profile the replay follows
+(`fg/terrain_YPWR36.csv`). The replay places
 launchsim's runway frame on runway 36: within 50 km of it, moved and turned by 6°; beyond 300 km only moved (17 km
 makes no visible difference to an entry from orbit); in between, blended. The logged touchdown lands 164 m past
 the threshold of Woomera's 36, 0.08 m off its centreline. As in autoland, only the picture moves; the flight is

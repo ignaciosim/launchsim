@@ -13,7 +13,7 @@
         <object-name>LV_Plume2</object-name>
         <object-name>LV_Plume3</object-name>
         <condition>
-            <less-than><property>/consumables/fuel/tank[3]/level-gal_us</property><value>0.5</value></less-than>
+            <less-than><property>/consumables/fuel/tank[3]/level-lbs</property><value>3</value></less-than>
         </condition>
     </animation>
     <animation>
@@ -30,7 +30,7 @@
         <object-name>SP_bful</object-name>
         <object-name>SP_rud</object-name>
         <condition>
-            <greater-than><property>/consumables/fuel/tank[3]/level-gal_us</property><value>0.5</value></greater-than>
+            <greater-than><property>/consumables/fuel/tank[3]/level-lbs</property><value>3</value></greater-than>
         </condition>
     </animation>
     <animation>
@@ -38,7 +38,7 @@
         <object-name>LV_Stage1</object-name>
         <object-name>LV_Plume1</object-name>
         <condition>
-            <greater-than><property>/consumables/fuel/tank[0]/level-gal_us</property><value>0.5</value></greater-than>
+            <greater-than><property>/consumables/fuel/tank[0]/level-lbs</property><value>3</value></greater-than>
         </condition>
     </animation>
     <animation>
@@ -46,14 +46,14 @@
         <object-name>LV_Stage2</object-name>
         <object-name>LV_Plume2</object-name>
         <condition>
-            <greater-than><property>/consumables/fuel/tank[1]/level-gal_us</property><value>0.5</value></greater-than>
+            <greater-than><property>/consumables/fuel/tank[1]/level-lbs</property><value>3</value></greater-than>
         </condition>
     </animation>
     <animation>
         <type>select</type>
         <object-name>LV_Fairing</object-name>
         <condition>
-            <greater-than><property>/consumables/fuel/tank[2]/level-gal_us</property><value>0.5</value></greater-than>
+            <greater-than><property>/consumables/fuel/tank[2]/level-lbs</property><value>3</value></greater-than>
         </condition>
     </animation>
     <animation>

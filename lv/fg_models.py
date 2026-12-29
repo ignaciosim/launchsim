@@ -5,8 +5,9 @@ One aircraft package, LaunchSim, holds both vehicles, so that one FlightGear ses
 the return (lv/fg_replay.py). Which parts show is driven by fields of FlightGear's native-FDM packet, which arrive
 as ordinary properties:
 
-  /consumables/fuel/tank[3]/level-gal_us    vehicle: 0 the launcher, 1 the spaceplane
-  /consumables/fuel/tank[0..2]/level-gal_us launcher: stage 1, stage 2, fairing still attached (1) or gone (0)
+  /consumables/fuel/tank[3]/level-lbs       vehicle: 0 the launcher, 1 the spaceplane (FlightGear stores the tank
+                                            fields as fuel weight: 1 gallon arrives as 6.3 lb)
+  /consumables/fuel/tank[0..2]/level-lbs    launcher: stage 1, stage 2, fairing still attached (1) or gone (0)
   /engines/engine[0..2]/rpm                 launcher: thrust of stage 1, stage 2, kick stage [kN] (plumes)
   /engines/engine[3]/egt-degf               launcher: CG station from the nose [m] (the model is drawn about the
                                             CG, which moves aft-to-fore by metres as propellant burns and stages go)
@@ -162,9 +163,10 @@ class Model:
 		for (xf, y) in (g["nose"], (g["main"][0], g["main"][1]), (g["main"][0], -g["main"][1])):
 			x = xf * sp.LENGTH + dx
 			zb = float(sp.section(xf)[1])
-			body_of_revolution(o, [zb, g["z"] + 0.06], [0.012, 0.012], MAT["metal"], n=6)        # strut, along z (fixed below)
+			body_of_revolution(o, [zb, g["z"] + 0.085], [0.012, 0.012], MAT["metal"], n=6)        # strut, along z (fixed below)
 			o.v[-12:] = [(x + p[1], y + p[2], p[0]) for p in o.v[-12:]]
-			wl = [(x + 0.06 * math.sin(a), y + yy, g["z"] + 0.06 + 0.06 * math.cos(a)) for yy in (-0.015, 0.015)
+			zc = g["z"] + 0.06 + 0.025         # wheel centre: radius 6 cm; tyres settle 2.5 cm under load in JSBSim
+			wl = [(x + 0.06 * math.sin(a), y + yy, zc + 0.06 * math.cos(a)) for yy in (-0.015, 0.015)
 			      for a in np.linspace(0, 2 * math.pi, 12, endpoint=False)]
 			o.loft([wl[:12], wl[12:]], MAT["dark"])
 		return hinges
@@ -208,15 +210,17 @@ def _lt(prop, v):
 
 
 def model_xml(hinges):
-	veh = "/consumables/fuel/tank[3]/level-gal_us"
-	tank = lambda i: "/consumables/fuel/tank[%d]/level-gal_us" % i
+	# FlightGear takes the native-FDM tank fields as US gallons of fuel and stores their weight (6.3 lb per gallon)
+	# in level-lbs; level-gal_us stays 0 (the tanks have no density). So 1 arrives as 6.3, and the threshold is 3.
+	veh = "/consumables/fuel/tank[3]/level-lbs"
+	tank = lambda i: "/consumables/fuel/tank[%d]/level-lbs" % i
 	lv = ["LV_Fairing", "LV_Payload", "LV_Kick", "LV_Stage2", "LV_Stage1", "LV_Plume1", "LV_Plume2", "LV_Plume3"]
 	spo = ["SP_Body", "SP_fin_r", "SP_fin_l", "SP_Gear"] + [h[0] for h in hinges.values()]
 	x = ""
-	x += _select(lv, "            %s\n" % _lt(veh, 0.5))
-	x += _select(spo, "            %s\n" % _gt(veh, 0.5))
+	x += _select(lv, "            %s\n" % _lt(veh, 3.0))
+	x += _select(spo, "            %s\n" % _gt(veh, 3.0))
 	for objs, i in ((["LV_Stage1", "LV_Plume1"], 0), (["LV_Stage2", "LV_Plume2"], 1), (["LV_Fairing"], 2)):
-		x += _select(objs, "            %s\n" % _gt(tank(i), 0.5))
+		x += _select(objs, "            %s\n" % _gt(tank(i), 3.0))
 	for o, i in (("LV_Plume1", 0), ("LV_Plume2", 1), ("LV_Plume3", 2)):
 		x += _select([o], "            %s\n" % _gt("/engines/engine[%d]/rpm" % i, 0.01))
 	x += ("    <animation>\n        <type>translate</type>\n%s        <property>/engines/engine[3]/egt-degf</property>\n"
@@ -251,7 +255,18 @@ SET_XML = """<?xml version="1.0"?>
         <flight-model>null</flight-model>
         <tags><tag>spaceship</tag><tag>rocket</tag></tags>
         <model><path>Aircraft/LaunchSim/Models/LaunchSim.xml</path></model>
-        <chase-distance-m type="double">-30</chase-distance-m>
+        <chase-distance-m type="double">-12</chase-distance-m>
+        <view n="0">
+            <name>Nose camera</name>
+            <internal type="bool">false</internal>
+            <config>
+                <x-offset-m type="double">0.0</x-offset-m>
+                <y-offset-m type="double">%.3f</y-offset-m>
+                <z-offset-m type="double">%.3f</z-offset-m>
+                <pitch-offset-deg type="double">-8</pitch-offset-deg>
+                <default-field-of-view-deg type="double">75</default-field-of-view-deg>
+            </config>
+        </view>
     </sim>
 </PropertyList>
 """
@@ -306,7 +321,9 @@ def main():
 	with open(os.path.join(OUT, "Models", NAME + ".xml"), "w") as f:
 		f.write(model_xml(hinges))
 	with open(os.path.join(OUT, NAME + "-set.xml"), "w") as f:
-		f.write(SET_XML)
+		# the nose camera on the spaceplane: just above the body ahead of the CG (FlightGear view offsets: y up, z aft)
+		x_cam = 0.18 * sp.LENGTH - sp.X_CG
+		f.write(SET_XML % (float(sp.section(0.18)[2]) + 0.05, x_cam))
 	print("wrote %s: %d objects, %d vertices, %d faces; surface hinges %s" % (
 		os.path.relpath(OUT), len(m.objs), sum(len(o.v) for o in m.objs), sum(len(o.f) for o in m.objs),
 		", ".join("%s %+.0f" % (k, h[3]) for k, h in sorted(hinges.items()))))

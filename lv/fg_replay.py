@@ -18,7 +18,7 @@ the hour in orbit before the burn), the replay runs --warp times faster (default
 Places. The launch pad (Mahia, New Zealand) is real, and the log's latitude and longitude are used as they are.
 The spaceplane's runway is launchsim's generic strip at 31.0 S, 136.8 E, heading 000, at sea level (land.RUNWAY).
 For the picture it is moved onto the nearest real runway of the same kind, Woomera's 18/36 (2372 m x 45 m, 006
-true, 548 ft at the 36 threshold; coordinates from the public OurAirports data), 17 km to the south: within 50 km
+true; coordinates from the public OurAirports data, elevation as measured in FlightGear's scenery), 17 km to the south: within 50 km
 of the runway the runway frame is placed on runway 36 exactly (moved and turned by 6 deg); beyond 300 km only moved;
 in between, blended. Nothing about the flight changes, only where it is drawn.
 
@@ -48,9 +48,15 @@ FT, KT = 0.3048, 0.514444
 RE = 6378137.0
 D2R = math.pi / 180.0
 SIM_RUNWAY = {"lat": -31.0, "lon": 136.8, "elev": 0.0, "heading": 0.0}           # land.RUNWAY (launchsim's own)
-# Woomera (YPWR) runway 36: threshold, the far (18) end, elevations at both ends [ft] (OurAirports runways.csv)
-YPWR36 = (-31.156375, 136.81134, -31.135099, 136.813995, 548.0, 537.0)
+# Woomera (YPWR) runway 36: threshold and the far (18) end (OurAirports runways.csv), and the runway surface's
+# elevation at both ends [m] in FlightGear's scenery, measured on the first replay over FlightGear's web interface
+# (/position/ground-elev-m: 169.06 m at the threshold, 168.93 m at 1034 m). OurAirports' 548 ft (167.0 m) left the
+# spaceplane rolling out 2.9 m under the runway.
+YPWR36 = (-31.156375, 136.81134, -31.135099, 136.813995, 169.06, 168.76)
 BLEND_KM = (50.0, 300.0)
+# FlightGear's runway is not straight: a 0.35 m hump 400 m in. Where surveyed (fg/terrain_YPWR36.csv, from a replay),
+# the profile is used; elsewhere the straight line between the two ends.
+PROFILE = os.path.join(HERE, "..", "fg", "terrain_YPWR36.csv")
 
 # FGNetFDM v24, network byte order (autoland's viz/fg_replay.py, from FlightGear's net_fdm.hxx)
 FMT = (">II ddd" "6f" "5f" "3f" "3f" "3f" "2f"     # version, padding, lon lat alt, agl phi theta psi alpha beta, rates..
@@ -71,8 +77,14 @@ class Placement:
 		dn, de = (lat1 - lat0) * D2R * RE, (lon1 - lon0) * D2R * self.k_e
 		self.length = math.hypot(dn, de)
 		self.dcourse = math.atan2(de, dn) - sim["heading"] * D2R
-		self.e0, self.e1 = e0 * FT, e1 * FT
+		self.e0, self.e1 = e0, e1
 		self.dlat, self.dlon = lat0 - sim["lat"], lon0 - sim["lon"]
+		self.prof = np.loadtxt(PROFILE, delimiter=",", skiprows=3).T if os.path.exists(PROFILE) else None
+
+	def elev(self, x):
+		if self.prof is not None and self.prof[0][0] <= x <= self.prof[0][-1]:
+			return float(np.interp(x, self.prof[0], self.prof[1]))
+		return self.e0 + (self.e1 - self.e0) * min(max(x / self.length, 0.0), 1.0)
 
 	def place(self, lat, lon, h, psi, vn, ve):
 		n = (lat - self.sim["lat"]) * D2R * RE
@@ -90,7 +102,7 @@ class Placement:
 			psi += a
 			vn, ve = vn * c - ve * s, vn * s + ve * c
 			x = n2 * math.cos(self.dcourse) + e2 * math.sin(self.dcourse)    # along runway 36 from its threshold
-			elev = self.e0 + (self.e1 - self.e0) * min(max(x / self.length, 0.0), 1.0)
+			elev = self.elev(x)
 		return la, lo, h - self.sim["elev"] + elev, psi, vn, ve, elev
 
 
