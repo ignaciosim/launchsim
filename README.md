@@ -132,7 +132,7 @@ and it stops with an error if the library's data structures no longer match the 
 | `lv/fly.py` | The simulation harness. It runs JSBSim, models the avionics units (IMU, star tracker, reaction jets), feeds the flight software and applies its commands, then records and reports |
 | `lv/plot.py` | The overview plot |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
-| `docs/` | Images used by this README; `sketches.py` draws the 3D sketches (and, with `--latch CSV`, the isolation-search chart) |
+| `docs/` | Images used by this README; `sketches.py` draws the 3D sketches (and, with `--latch CSV`, the isolation-search chart); `structure.py` draws the structure and system figures of 4.6–4.10 |
 | `results/` | Outputs (gitignored) |
 
 This structure follows the autoland project's MIL ("model in the loop") pattern. The flight software is plain C with
@@ -540,6 +540,216 @@ Firing pairs:
 **From design to flight software.** Ideal moments hide what makes RCS an avionics subject: turning a requested
 moment into on/off pulses, minimum impulse bits, the limit cycle, jets that fail closed or stuck open, and the
 propellant actually used. Step 7 models all of these; 6.13–6.15 describe how.
+
+### 4.6 The vehicle as a system: what is inside
+
+Launchsim models the vehicle as point masses, tanks and engines (4.1, 4.2). A real launcher is a machine full of
+tanks, pipes, valves, pumps, wires and boxes. Sections 4.6–4.11 describe what that machine looks like and how it is
+built, using launchsim's vehicle as the example. Where a choice depends on the design, they say so: Electron-class
+vehicles use carbon composite and printed engines; most larger launchers use aluminium-lithium alloy and welding.
+Both routes are described.
+
+![System schematic](docs/struct_schematic.png)
+
+*The whole vehicle as a system (not to scale). Colours show what flows: liquid oxygen (blue), kerosene (orange),
+helium and cold gas (aqua), data (dotted). Each stage is a complete propulsion system with its own tanks, pressurant,
+valves, engines and stage avionics. The flight computer sits in the kick stage's avionics bay and reaches the other
+stages through connectors that open at separation.*
+
+Every stage carries the same building blocks:
+- **Tanks.** One for liquid oxygen (LOX), one for kerosene, usually sharing a wall (4.7). LOX is 1.4 times as dense
+  as kerosene, and the engines burn 2.4 kg of it per kg of fuel, so the LOX tank holds about 1.7 times the volume.
+- **Pressurant.** Helium in high-pressure bottles, often submerged in the LOX: at −183 °C a bottle holds much more
+  gas. A **regulator** lets it into the tanks as they empty, keeping them at 2–4 bar. That pressure does three jobs:
+  it pushes propellant into the pumps without boiling at the inlet (cavitation), it stiffens the tank walls (4.8),
+  and it fills the space the propellant leaves.
+- **Feedlines and valves.** A feedline from each tank to the engines. With LOX on top, its line must pass through or
+  around the kerosene tank (a tunnel or "downcomer"). **Prevalves** at the tank outlets isolate the engines;
+  **fill/drain** valves load propellant on the pad; **vent and relief** valves let boil-off out and protect the
+  tank from over-pressure.
+- **Engines.** Pump-fed on stages 1 and 2: Electron-class engines drive their pumps with electric motors and
+  batteries; most others burn a little propellant in a gas generator to drive a turbine. Each engine has its own
+  main valves and a gimbal with two actuators (thrust-vector control, 3.5). The kick stage's small engine is
+  pressure-fed: tank pressure alone pushes the propellant, so the tanks must be stronger, but there is no pump.
+- **Reaction jets** (4.5, 6.13): a cold-gas bottle, latch valves and four pods on stage 2; small thrusters on the
+  kick stage.
+- **Avionics.** The flight computer and navigation sensors once, in the stage that reaches orbit; on each stage,
+  engine controllers, power, sensors, and a **flight-termination system** that can end a flight that goes wrong.
+- **Structure.** The tank walls themselves, plus skirts, the interstage, the intertank (if any), the thrust
+  structure, separation rings and the fairing.
+
+![Avionics block diagram](docs/struct_avionics.png)
+
+*The avionics as blocks. Filled boxes are modelled in launchsim (sensors and flight software from chapter 6,
+actuators through the harness). Dashed boxes are not. Flight termination is kept apart from the flight computer on
+purpose: it must work when everything else has failed, so it has its own receivers (or, on newer vehicles, its own
+navigation, deciding by itself), its own battery and its own wiring.*
+
+### 4.7 The stack, inside out
+
+![The stack, cut away](docs/struct_stack.png)
+
+*Launchsim's vehicle drawn to scale from its propellant masses. Each tank is a 1.14 m barrel closed by elliptical
+domes (height = radius ÷ √2, the classic proportion: shallow, but with even stresses). With common bulkheads the
+stack comes to 18 m, the length of the vehicle model; with four separate tanks it would be about 19 m.*
+
+| Station (m from the nose) | Item |
+|---|---|
+| 0 – 3.2 | Fairing (two halves) over the payload (1.0–2.0) and the kick stage (2.0–3.2) |
+| 3.2 – 6.1 | Stage 2: forward skirt, LOX and kerosene sharing a common bulkhead, aft skirt with the engine and jets |
+| 6.1 – 7.3 | Interstage: stays with stage 1; hides stage 2's nozzle |
+| 7.3 – 16.6 | Stage 1 tanks: 5.5 m of LOX tank, common bulkhead, 3.7 m of kerosene tank |
+| 16.6 – 18 | Engine section: thrust plate, nine engines, aft skirt; the T-0 umbilical plugs in here |
+
+How the pieces are arranged, and why:
+- **LOX forward, kerosene aft.** The denser propellant on top puts the CG further forward, which helps
+  aerodynamic stability (3.5). The price is the LOX feedline running through the kerosene tank. Some vehicles do
+  the opposite to keep the cold line short.
+- **Common bulkhead.** One dome separates the two propellants instead of two domes and a dry intertank between them.
+  It saves length and mass (here about 0.6 m per stage). It is harder to make: the dome has LOX at −183 °C on one side
+  and kerosene, which must not freeze, on the other, so it needs insulation (often a sandwich with a foam or
+  honeycomb core). It must also hold the pressure difference both ways. Saturn V's second and third stages, Centaur
+  and Falcon 9 use one; others keep separate domes with an intertank between them.
+- **Skirts.** The short cylinders beyond the domes carry the load from one tank to the next and give a place for
+  rings, connectors and equipment.
+- **Interstage.** It belongs to stage 1 and is dropped with it. Inside sit stage 2's nozzle and, on stage 2's aft
+  skirt, the cold-gas jets.
+- **Engine section.** Nine engines (eight round one) push on a **thrust plate**, which spreads 200 kN into the aft
+  skirt and the tank wall. Gimbals let each engine (or the cluster) tilt for steering.
+
+![Stage 1's engine section](docs/struct_engines.png)
+
+*The engine section seen from aft. The LOX downcomer ends in a ring manifold, the kerosene feed in another; each
+engine hangs from the thrust plate on its gimbal.*
+
+### 4.8 What the structure must carry
+
+A launcher's structure is designed by a handful of load cases. Launchsim's own numbers give a feel:
+- **Thrust, pushing the stack from below.** At lift-off stage 1 makes 183 kN. Spread around the circumference
+  (2π × 0.6 m) that is a compressive **line load** of 49 kN per metre at the aft end, falling towards the top as less
+  mass remains above. Near burnout the acceleration reaches 4.5 g (5.5), and the stage above presses down 4.5 times
+  its weight.
+- **Bending.** Wind and angle of attack make a side force on the nose, which bends the vehicle. The bending moment
+  adds compression on one side and subtracts it on the other. Launchsim's no-wind flight peaks at 17 deg·kPa of
+  α·q, small; real design cases include strong winds and gusts and are several times that. Bending is usually what
+  sizes the upper part of the first stage.
+- **Pressure.** At 3 bar inside a 0.6 m radius, the wall carries a **hoop** load of p·R = 180 kN/m and an **axial**
+  load of p·R/2 = 90 kN/m, in tension. That axial tension is larger than the 49 kN/m of thrust compression: while
+  pressurized, the tank wall is pulled, not crushed. This is **pressure stabilization**, and why tanks are pressurized
+  before the vehicle is lifted vertical or loaded. Taken to the limit it gives a **balloon tank**: the original
+  Atlas and the Centaur upper stage have stainless-steel walls so thin that they collapse unless pressurized.
+- **Buckling.** A thin cylinder under compression doesn't crush; it buckles at a fraction of the stress the metal
+  could take. The classical formula overestimates real shells (they have imperfections), so designers multiply it
+  by a **knockdown factor**, often 0.3 or less. The answer is to stiffen the wall without making it thick: a grid of
+  ribs (isogrid, orthogrid), stringers and rings, or a sandwich (two skins on a core).
+- **Other cases:** transport and lifting on the ground; the pad, standing fuelled in the wind; sloshing propellant;
+  the shock of stage separation and fairing jettison; acoustic and vibration loads near lift-off and max q;
+  cryogenic shrinkage (aluminium shrinks about 0.4 % from room temperature to LOX temperature).
+
+From pressure alone the wall would be thin: an aluminium-lithium wall with a working stress of 400 MPa needs
+p·R/σ = 0.3e6 × 0.6 / 400e6 ≈ 0.5 mm. Real walls of a 1.2 m vehicle are a few millimetres. The rest is set by
+buckling when unpressurized, by the weld lands (thicker strips where welds go), by handling, and by the minimum a
+factory can make. The **safety factors** are small compared with aircraft, because every kilogram of structure is a
+kilogram less payload: typically 1.1 on yield and 1.25–1.4 on ultimate. Tanks are **proof-tested** above their
+flight pressure before they fly.
+
+Stage 1's dry mass in the model is 950 kg, including the interstage and nine engines, for 9.25 t of propellant: a
+structural ratio of about 10 %. The tank walls are a few hundred kilograms of that, which is why the material and the
+way the wall is stiffened matter so much.
+
+### 4.9 How the cylinders are made
+
+**Metal: aluminium alloys, machined and welded.** Most launch vehicles build their tanks this way, from classic
+weldable aluminium (2219, used for the SLS core stage) or aluminium-lithium (2195, 2198: Falcon 9, the Space
+Shuttle's later external tanks). Aluminium-lithium is a few percent lighter and stiffer than classic alloys, and
+stays tough at cryogenic temperatures.
+
+![Making a metal tank](docs/struct_metal_tank.png)
+
+*From plate to tank, in four steps (the ribs are drawn about ten times their real size).*
+
+1. **Machine the grid, flat.** A thick plate, often 10–20 mm, goes onto a large gantry mill. The cutter pockets it
+   down to a skin of 1–3 mm and leaves ribs standing, in triangles (**isogrid**, Atlas V) or rectangles
+   (**orthogrid**, the SLS core stage). Around 90 % of the plate ends up as chips, which are recycled. Thick
+   lands are left where welds and fittings will go. Large flat areas can also be thinned by **chemical milling**:
+   the parts to keep are masked, and the rest is etched away in a bath.
+2. **Form it to the radius.** The machined panel is rolled or brake-formed into a curved sector, ribs on the inside.
+   Forming a ribbed panel without cracking the ribs is an art; some makers form first and machine the curved panel
+   on a five-axis machine instead. Others skip ribs and use separate **stringers** (stiffeners running
+   lengthwise) and **rings**, riveted or welded to a plain skin.
+3. **Weld the panels into a barrel.** Three or four panels make a barrel; barrels make a tank. The seams are joined
+   by **friction-stir welding** (FSW): a spinning tool with a pin plunges into the joint and travels along it,
+   stirring the two edges together hot but solid. Nothing melts, so the alloys that crack in fusion welding (most
+   aluminium-lithium) join cleanly, with fewer defects and less distortion. The welds are then inspected
+   (ultrasound, X-ray) and the tank is pressure-tested.
+4. **Domes and Y-rings.** Domes are made of **gores** (petal-shaped pieces stretch-formed over a die) welded together
+   with a polar cap. More and more often they are **spin-formed** in one piece: a disc spun on a lathe and pushed
+   over a mandrel by rollers, like pottery in metal. The **Y-ring**, a machined forged ring with a Y cross-section,
+   joins dome, barrel and skirt where the three meet; it is one of the most loaded parts of the tank.
+
+**Composite: carbon fibre, laid up and cured.** Rocket Lab builds Electron's structure, tanks included, in carbon
+composite. Composite is lighter for the same stiffness, and the shape is made in one piece rather than welded. It
+is harder in other ways: a LOX tank must not react with liquid oxygen even when hit, and it must not leak through
+micro-cracks when it shrinks at −183 °C.
+
+![Laying up a composite barrel](docs/struct_composite.png)
+
+*Left: a fibre-placement head lays bands of carbon tows on a turning mandrel. Right: what a laminate is.*
+
+1. **Lay-up.** Carbon fibres, pre-impregnated with resin (**prepreg**), are laid on a **mandrel**, the inside shape
+   of the part, by a robot head that places and compacts narrow tows (**automated fibre placement**), or by hand. Each
+   layer (**ply**) is 0.1–0.2 mm thick, its fibres running one way. The **laminate** stacks plies at chosen
+   angles: 0° along the vehicle for thrust and bending, ±45° for shear and torsion, 90° around for pressure.
+   Strength is put where the load is, in the direction it acts.
+2. **Inserts and joints.** Metal rings and fittings (bosses for valves, attachment rings) are laid in or bonded on.
+   Plies are added locally where loads concentrate and dropped off gradually elsewhere.
+3. **Cure.** The part is bagged under vacuum and heated, in an autoclave (an oven under pressure) or in an oven
+   with resins made for curing without one. The resin flows, wets the fibres and hardens.
+4. **Mandrel out, inspect, test.** The mandrel is pulled out, dissolved or taken apart in segments. The part is
+   inspected by ultrasound for voids and delaminations, then pressure-tested, often cryogenically.
+
+Sandwich panels, made of two thin composite skins bonded to an aluminium honeycomb or foam core, make stiff, light
+parts that carry no pressure: **fairings**, **interstages**, payload adapters.
+
+### 4.10 How the other parts are made
+
+- **Engines.** Combustion chambers and nozzles are increasingly **3D printed** in metal: a laser or electron beam
+  melts powder layer by layer. Rocket Lab prints most of the Rutherford engine. Printing lets the **regenerative
+  cooling channels** run inside the chamber wall, where the fuel flows before burning and keeps the wall from
+  melting, in a single piece instead of hundreds of brazed parts. Printed parts are then heat-treated, machined at
+  their interfaces and pressure-tested. Turbopumps and electric pumps have precision-machined impellers, housings and
+  bearings.
+- **Rings and fittings.** Separation rings, Y-rings, gimbal mounts and the thrust structure start as **forgings**:
+  seamless rolled rings or forged billets, with the metal's grain following the shape. They are machined to final
+  size on five-axis machines, often removing most of the forging.
+- **Pressurant bottles (COPVs).** Composite-overwrapped pressure vessels: a thin metal liner (aluminium or titanium)
+  wound with carbon fibre on a filament-winding machine. They hold helium at 300 bar or more and weigh a fraction of an
+  all-metal bottle.
+- **Feedlines.** Aluminium or stainless tubes with **bellows** and gimbal joints that let them flex as tanks shrink
+  when cold, and as the engines gimbal. Valve bodies are machined from forgings and sealed for cryogenic service.
+- **Separation systems.** **Frangible joints**, a grooved ring broken by a confined explosive cord, give a clean cut
+  without debris. Others use pyrotechnic bolts, or pneumatic pushers that work without explosives. Springs or gas
+  pistons push the parts apart.
+- **Harnesses and boxes.** Wiring harnesses are built on full-size boards. Avionics boxes are machined aluminium
+  housings with circuit boards that must survive vibration, shock, vacuum and radiation.
+- **Thermal protection.** Spray-on foam insulation on cryogenic tanks (less on small, fast vehicles), cork or
+  ablative coatings where engines and plumes heat the base.
+
+### 4.11 From parts to a vehicle
+
+Each tank and stage goes through **acceptance tests** before flight: proof pressure (above the flight pressure),
+leak checks, and for cryogenic tanks often a cold test with liquid nitrogen. Engines are hot-fired on a test stand.
+Complete stages are often fired on the stand too (a "stage test" or static fire).
+
+Integration then happens vertically, building the stack up on the pad or in a tower, or horizontally, as Electron and
+Falcon 9 do: the stages are joined lying down on a transporter-erector, rolled to the pad and raised. The payload,
+already encapsulated in its fairing, joins last.
+
+**What launchsim keeps of all this.** The vehicle model treats the structure as rigid point masses with the right
+masses, CGs and inertias. That is good enough for guidance, navigation and control of a rigid vehicle. It leaves out
+what structures add to the control problem: **bending modes** (the vehicle flexes; a gyro on a flexing body measures
+the flexing too), **slosh** (propellant moving in the tanks pushes the vehicle around) and the loads themselves (α·q
+is reported but not checked against a structural limit). Chapter 10 lists them as next steps.
 
 ---
 
@@ -1678,7 +1888,7 @@ What the table teaches:
 | Transients | Done (step 4): blend gives < 1° at stage-2 start | Predict the state at stage-1 burnout for the blend (removes the ±6° swing) |
 | Sensors | Dynamic pressure, mass, thrust and propellant are truth | q from navigation + atmosphere model; mass from thrust and acceleration; gauge errors |
 | Environment | No wind, no gusts | Wind profiles, gust response, α·q margins |
-| Structure | Rigid vehicle, no propellant slosh | Bending modes and slosh: the classic TVC design problems |
+| Structure | Rigid vehicle, no propellant slosh; how it is built is described (4.6–4.11) but not modelled | Bending modes and slosh: the classic TVC design problems; a loads check (line loads against buckling allowables along the flight) |
 | Targeting | Osculating circularization (≈5 km mean offset) | Mean-element targeting |
 | Dropped stages | Disappear at separation | Fly them on (debris, recontact checks) |
 | Vehicle data | Approximate public figures | Better aero tables, engine data |
