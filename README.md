@@ -124,7 +124,7 @@ and it stops with an error if the library's data structures no longer match the 
 | `lv/fly.py` | The simulation harness. It runs JSBSim, models the avionics units (IMU, star tracker), feeds the flight software and applies its commands, then records and reports |
 | `lv/plot.py` | The overview plot |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
-| `docs/` | Images used by this README |
+| `docs/` | Images used by this README; `sketches.py` draws the 3D sketches |
 | `results/` | Outputs (gitignored) |
 
 This structure follows the autoland project's MIL ("model in the loop") pattern. The flight software is plain C with
@@ -267,6 +267,15 @@ The real Electron does the same with its Curie kick stage.
 
 The coast is long and the burn is short compared with an orbit, so the burn is **centred on apogee**. It starts half
 a burn-time before the apogee passage.
+
+![The mission in 3D](docs/sketch_mission.png)
+
+*The reference mission seen from space, drawn from a flown trajectory. Altitudes are exaggerated six times;
+otherwise the ascent would be a smudge on the Earth's surface.*
+- *The ascent (solid blue) from Mahia ends at stage-2 cutoff, 200 km up: the perigee of the transfer orbit.*
+- *The kick stage coasts half an orbit (dashed) to apogee on the far side of the Earth.*
+- *There it burns for two minutes and enters the final 500 km orbit (orange), which crosses near the poles at
+  97.4°.*
 
 ### 3.8 J2: the Earth is not a sphere
 
@@ -690,6 +699,13 @@ In our launcher:
                                     └───────────────┘
 ```
 
+![Avionics bay](docs/sketch_avionics.png)
+
+*The avionics bay, in the kick stage: the part of the vehicle that reaches orbit, which is where navigation has
+to live. It shows the redundant set of step 6 (6.9). Three IMUs (blue) sit side by side on one plate, each drawn with its own case axes: x along the nose,
+y and z opposite to the body's. Two star trackers (orange) look out from under the fairing: A along
+body −z, B along body +y. Until the fairing is dropped at 110 km, they see nothing.*
+
 Real units do not deliver "the attitude" or "the acceleration" in vehicle axes:
 - **The IMU** sends *pulse counts* (Δθ, Δv per frame), in its own **case frame**. Ours is mounted upside down on its
   shelf (case y, z = body −y, −z). The flight software turns counts into physical units with the pulse weights and
@@ -736,8 +752,17 @@ How the harness makes the IMU's output:
 |---|---|
 | Accuracy (1σ) | 5″ across the boresight, 35″ about it (a camera sees roll about its axis worse) |
 | Output | Every 0.2 s; quaternion tracker → J2000; exposure 0.1 s before delivery |
-| Mounting | Boresight along body −z: the zenith side of the vehicle in the coast, which keeps the Earth out of view |
+| Mounting | Two trackers (step 6). A: boresight along body −z, the zenith side of the vehicle in the coast, which keeps the Earth out of view. B: along body +y, the orbit-normal side, so that the Sun or the Earth rarely blinds both. Their messages are staggered by 0.1 s |
 | Exclusions | Fairing on; Sun within 30° of the boresight; Earth's limb within 15°; body rate above 2°/s |
+
+![Tracker exclusions](docs/sketch_trackers.png)
+
+*The sky as seen from the vehicle in the coast, drawn as a sphere of directions. The vehicle flies nose along the
+velocity with body z at the Earth. From 480 km the Earth fills a disc 68° in radius around nadir (dark grey), and
+the 15° limb margin (dashed) keeps the trackers off its bright edge. Tracker A looks at the zenith and tracker B
+at the orbit normal. Each has a 20° field of view (orange). A tracker gives no fix while its field of view
+touches the Sun's 30° exclusion (aqua) or the Earth's margin. In the reference flight, B is blinded by the Earth
+for about 12 minutes in all; A never is.*
 
 ### 6.5 Sensor processing (`fsw/lv_sp.c`)
 
@@ -786,12 +811,14 @@ second-order transition matrix.
 - *Correction:* the Kalman gain spreads the correction over all 15 states, then the estimate is corrected. The
   Joseph form keeps the covariance positive.
 
-**Consistency check and re-acquisition** (an FDIR hook; FDIR is fault detection, isolation and recovery):
+**Consistency check and re-acquisition:**
 - *Gating:* each fix's normalized residual is checked against a chi-square gate of 25 (3 degrees of freedom).
   Outliers are rejected.
 - *The trap:* if the filter is over-confident about its own attitude, it rejects every good fix for ever.
-- *Recovery:* after 25 consecutive rejections (5 s), it concludes that it is the one that's wrong. It resets its
-  attitude uncertainty to the residual, cuts the attitude correlations, and accepts the fix. The count is reported.
+- *Recovery:* when FDIR decides that the navigation, not the tracker, is wrong (6.11), it orders a
+  **re-acquisition**: the attitude uncertainty is reset to the residual, the attitude correlations are cut, and the
+  fix is used. The count is reported. In step 5, with one tracker, the decision was simply "25 rejections in a
+  row"; with two trackers FDIR can do better.
 
 **Coast mode.** In unpowered flight (the 44-minute coast and after orbit insertion), the navigation stops
 integrating the accelerometers and propagates on gravity alone. Free fall reads zero, so the only thing the
@@ -842,6 +869,145 @@ Section 9 tells why.
 
 The printed report adds a navigation block: fixes used and rejected, re-acquisitions, the tracker's messages by
 status, and the navigation error (estimate − truth) at stage-1 cutoff, stage-2 cutoff, kick ignition and orbit.
+
+
+### 6.9 Redundancy and FDIR: why and how
+
+> **Step 6, in progress.** Sections 6.9–6.12 describe the redundancy and FDIR design (three IMUs, two trackers,
+> fault injection). Its code, the fault-campaign results and the lessons follow in the next commit. Until then the
+> repository flies the step-5 avionics: one IMU, one tracker, no FDIR.
+
+A launcher has no second chance: a sensor that fails during the ten minutes of ascent must not lose the mission.
+Avionics designers answer with **redundancy** (more than one of each critical unit) and **FDIR**: *fault
+detection, isolation and recovery*, the flight-software logic that notices a fault, works out which unit has it,
+and carries on without it.
+
+The vocabulary:
+- **Detection:** something is wrong. Checks on each message (status, range, a frozen output), and comparisons
+  between units that should agree.
+- **Isolation:** *which* unit is wrong. Two units that disagree show that one has failed, but not which one. Three
+  can vote: the odd one out is isolated. This is why inertial systems for launchers come in threes (or in fours,
+  with skewed axes).
+- **Recovery** (or reconfiguration): carry on with what is left, and tell the rest of the software (the navigation
+  filter's bias estimate belonged to the old set of units).
+- **Hard and soft faults.** A hard fault is large and sudden (a dead unit, an output stuck, a big bias jump) and is
+  easy to see in a short time. A soft fault is small or slow (a bias shift of a few degrees per hour, a drift).
+  It hides in the units' normal differences, and needs a long look to see. Below some size a fault cannot be told
+  from normal error at all; the system must then be good enough to fly with it.
+- **Thresholds** trade missed faults against false alarms. They are set from the *healthy* differences between
+  units (mounting errors, scale factors, biases, noise), with margin.
+- **Persistence:** a test must fail several times in a row before acting, so that one glitch does not isolate a
+  good unit.
+- **Event log:** every decision goes into telemetry with its time, unit and value. After a flight, this is how
+  engineers reconstruct what the software saw and why it acted.
+
+### 6.10 The redundant set and fault injection
+
+Fitted by default (`--imus`, `--trackers` change it):
+- **three IMUs** of the same grade, side by side on one plate (no lever arm between them), each with its own errors
+  and its own mounting error;
+- **two star trackers**, A and B (6.4).
+
+Faults are injected per unit from the command line, at a time, with a size:
+
+    --fault UNIT:KIND@T[=VALUE]       e.g.  --fault imu1:bias_g@200=50   --fault st0:bad@600=0.2
+
+| Kind | Unit | What happens | Value |
+|---|---|---|---|
+| `dead` | IMU, tracker | IMU: status "invalid"; tracker: no messages | |
+| `stuck` | IMU | Repeats its last message for ever, status valid | |
+| `zero` | IMU | Outputs zero pulses, status valid | |
+| `bias_g` | IMU | Gyro bias step on all axes | deg/h |
+| `bias_a` | IMU | Accelerometer bias step on all axes | mg |
+| `drift_g` | IMU | Gyro bias growing linearly | deg/h per s |
+| `noise` | IMU | Noise multiplied | × |
+| `stale` | tracker | Repeats its last message (same time tag) | |
+| `bad` | tracker | Attitude off by a fixed rotation (a bad star match, a corrupted catalogue) | deg |
+| `tag` | tracker | Time tag late (a clock fault) | s |
+
+### 6.11 The FDIR logic (`fsw/lv_fdir.c`)
+
+Each frame, between sensor processing and navigation:
+
+```
+ IMU 0..2 ─► sensor processing ─► message checks ─► cross-channel vote ─► selection ─► navigation
+                                  (status, range,   (short + long window,  (median of 3,     ▲  │ residual
+                                   frozen output)    median reference)      mean of 2)        │  ▼
+ tracker A,B ─► sensor processing ─► message checks ─────────────────────────────────► gated fix ─► verdict:
+                                     (status, stale tag, age)                                    isolate tracker
+                                                                                                 or re-acquire
+```
+
+**IMU checks.**
+- *Message:* status bit; range (a rate above 1 rad/s or a specific force above 150 m/s² is not a launcher);
+  frozen output (identical non-zero pulse counts for 2 s). An invalid message is skipped; one invalid for 0.5 s
+  isolates the unit.
+- *Cross-channel vote:* each unit's increments, in body axes, are summed over a window and compared with the
+  median of the healthy units. A unit off by more than the threshold in two windows in a row is isolated. Two
+  windows run side by side:
+
+| Window | Navigation grade: gyro / accelerometer | Tactical grade | Catches |
+|---|---|---|---|
+| Short, 0.5 s | 5e-5 rad (a 20°/h difference) / 0.02 m/s (4 mg) | 1.5e-4 rad / 0.05 m/s | Hard faults, within a second |
+| Long, 10 s | 2e-4 rad (4°/h) / 0.15 m/s (1.5 mg) | 6e-4 rad / 0.5 m/s | Soft faults, within half a minute |
+
+  The healthy differences set those numbers: two 20″ mounting errors acting on a 10 s window's rotation (up to
+  0.5 rad) and velocity gain (450 m/s at 4.5 g), plus scale-factor and bias differences.
+- *Selection:* with three healthy units, the **median** of the three, component by component ("mid-value
+  select"). A failed unit cannot pull the output, even in the second before it is isolated. With two units, their
+  mean.
+- *Two units left:* a disagreement is detected but cannot be isolated. FDIR declares the configuration
+  **degraded**. It tells navigation to treat the blended gyro and accelerometer bias as unknown and wandering
+  (bias uncertainty reopened to the detection threshold, bias random walk × 100). The star fixes then estimate
+  the fault's effect: the trackers become the arbiter.
+- *Recovery:* after an isolation, navigation reopens its bias uncertainty (the blend changed) and carries on.
+
+**Tracker checks.**
+- *Message:* status (a "no fix" status is not a fault: fairing, Sun, Earth or rate); a stale message (time tag not
+  advancing, or older than 0.5 s) is rejected, and a tracker that stays stale is isolated.
+- *After navigation's gate:* 25 rejections in a row of one tracker call for a verdict. The test is
+  **tracker-to-tracker**, and does not depend on navigation. Each fix's residual is "navigation minus tracker". If
+  navigation is wrong, both trackers see the *same* residual. If one tracker is wrong, their residuals *differ*:
+
+| Situation | Verdict |
+|---|---|
+| The other tracker's recent residual agrees (within 200″) | Navigation is wrong: re-acquire the attitude |
+| The residuals differ | The tracker with the larger residual is faulty: isolate it |
+| The other tracker is silent (blinded by the Sun or the Earth) | Suspect: wait for a second opinion, at most 60 s, then re-acquire |
+| No other healthy tracker | Re-acquire |
+
+  The last line is the **single-string risk**: one tracker cannot tell its own fault from a navigation fault, and
+  a bad tracker then drags the navigation with it (the fault campaign will show it).
+
+### 6.12 Running it
+
+    PYTHONPATH=.pylib python3 lv/fly.py --nav stellar --fault imu1:bias_g@100=100
+    PYTHONPATH=.pylib python3 lv/fly.py --nav stellar --fault imu0:dead@100 --fault imu1:bias_g@200=100
+    PYTHONPATH=.pylib python3 lv/fly.py --nav stellar --trackers 1 --fault st0:bad@600=0.2
+
+The report adds the FDIR block: healthy units at the end, and the event log (time, event, unit, value):
+
+| Event | Meaning |
+|---|---|
+| `IMU_INVALID`, `IMU_STUCK` | Message checks isolated the unit |
+| `IMU_ISOLATED`, `IMU_SOFT` | Short-window or long-window vote isolated the unit (value: deviation ÷ threshold) |
+| `IMU_DISAGREE`, `NAV_DEGRADED` | Two units left, and they disagree |
+| `NAV_RECONFIG` | Navigation told the IMU set changed (value: units left) |
+| `ST_STALE`, `ST_SUSPECT`, `ST_ISOLATED` | Tracker stale, under suspicion, isolated |
+| `ST_XCHECK` | Tracker-to-tracker check (value: residual difference, arcsec) |
+| `NAV_REACQ` | Attitude re-acquired from a tracker |
+
+The trajectory CSV adds `imu_ok`, `st_ok` (healthy units, bit k = unit k) and `imu_used`.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `n_imu`, `n_st` | 3, 2 | Units fitted (also `--imus`, `--trackers`) |
+| `fd_win` | 30, 600 frames | Short and long vote windows |
+| `fd_thr_g`, `fd_thr_a` | see 6.11 | Vote thresholds (the harness sets the tactical ones with `--imu tactical`) |
+| `fd_persist`, `fd_stuck_n` | 2, 120 | Windows over threshold before isolation; identical frames for "frozen" |
+| `fd_rate_max`, `fd_acc_max` | 1 rad/s, 150 m/s² | Range check |
+| `st_age_max`, `st_rej_max` | 0.5 s, 25 | Oldest usable fix; rejections before a verdict |
+| `st_xgate`, `st_hold` | 200″, 60 s | Tracker-to-tracker agreement; longest wait for a second opinion |
 
 ---
 
@@ -895,6 +1061,8 @@ Python, stops the run instead of silently corrupting data.
 - The printed report adds: peak acceleration, lowest throttle, the attitude error over the first 20 s of stage-2
   guidance (the hand-over transient), and the propellant-limited warning when the flag is still set at cutoff.
 - `lv/plot.py <folder>` → `overview.png` (the figure at the top of this README).
+- `docs/sketches.py [trajectory.csv]` → the 3D sketches in `docs/` (vehicle and avionics bay, mission in space,
+  tracker exclusions). The mission sketch is drawn from the trajectory given (default `results/electron`).
 
 ---
 
