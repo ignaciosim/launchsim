@@ -5,6 +5,7 @@
 #include "lv_nav.h"
 #include "lv_sp.h"
 #include "lv_fdir.h"
+#include "lv_rcs.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -44,6 +45,9 @@ typedef struct {
 	double t_s2ok;
 	double W[9];             /* J2000 -> launch inertial frame */
 	LvFdir fdir;
+	LvRcs rcs;
+	int jets_fired;          /* jets fired in the last frame (the IMU's data this frame contains their push) */
+	double t_rcs;
 } LvState;
 
 int LV_ParamsSize(void) { return (int)sizeof(LvParams); }
@@ -185,6 +189,33 @@ void LV_DefaultParams(LvParams *p)
 	p->fd_rate_max = 1.0;
 	p->fd_acc_max = 150.0;
 	p->st_age_max = 0.5;
+	/* reaction jets (README 4.5): four pods at 90 deg, two tangential jets each. Set A on stage 2's aft skirt
+	 * (x 5.9 m, 15 N, cold gas), set B on the kick stage's aft ring (x 3.1 m, 5 N); radius 0.6 m. Pod order:
+	 * +y, -y, +z, -z (body); in each pod the first jet pushes +z (or +y), the second -z (or -y) */
+	{
+		static const double pod_yz[4][2] = {{0.6, 0.0}, {-0.6, 0.0}, {0.0, 0.6}, {0.0, -0.6}};
+		int set, q, k;
+		for (set = 0; set < 2; set++)
+			for (q = 0; q < 4; q++)
+				for (k = 0; k < 2; k++) {
+					int j = 8 * set + 2 * q + k;
+					double sgn = k ? -1.0 : 1.0;
+					p->jet_pos[j][0] = set ? 3.1 : 5.9;
+					p->jet_pos[j][1] = pod_yz[q][0];
+					p->jet_pos[j][2] = -pod_yz[q][1];          /* structural z is up, body z down */
+					p->jet_dir[j][0] = 0.0;
+					p->jet_dir[j][1] = q < 2 ? 0.0 : sgn;
+					p->jet_dir[j][2] = q < 2 ? sgn : 0.0;
+					p->jet_F[j] = set ? 5.0 : 15.0;
+				}
+	}
+	p->rcs_ideal = 0;
+	p->jet_tmin = 0.010;
+	p->rcs_wf = 0.1;
+	p->fd_jet = 1;
+	p->fd_jet_win = 30;
+	p->fd_jet_persist = 2;
+	p->fd_jet_thr = 2.0;
 	/* two trackers' residuals differ by their mounting and noise errors: about 70" (3-D, 1 sigma) here */
 	p->st_xgate = 200.0 / 3600.0 * DEG;
 	p->st_hold = 1800.0;   /* a wrong re-acquisition is worse than coasting on the gyros (0.01 deg/h) */
@@ -271,6 +302,51 @@ void LV_Init(void *state, const LvParams *p, const LvSensors *s)
 		}
 		SP_FrameJ2000(p->jd0, p->nav_nutation, st->W);
 	}
+	RCS_Init(&st->rcs);
+}
+
+static void rcs_cfg(const LvParams *p, LvRcsCfg *c)
+{
+	memcpy(c->pos, p->jet_pos, sizeof(c->pos));
+	memcpy(c->dir, p->jet_dir, sizeof(c->dir));
+	memcpy(c->F, p->jet_F, sizeof(c->F));
+	c->tmin = p->jet_tmin;
+	c->wf = p->rcs_wf;
+	c->fd_on = p->fd_jet;
+	c->fd_win = p->fd_jet_win;
+	c->fd_persist = p->fd_jet_persist;
+	c->fd_thr = p->fd_jet_thr;
+}
+
+/* the reaction-jet stage after attitude control: stage 1 keeps the ideal moments (a clustered first stage rolls
+ * by differential gimbal; launchsim's single-engine stage 1 stands in with the moment); afterwards the demand goes
+ * to the jets of the stage that is flying */
+static void rcs_actuate(LvState *st, const LvParams *p, const LvSensors *s, LvCommands *c)
+{
+	LvRcsCfg rc;
+	double dt = s->t - st->t_rcs;
+	int j, set, fd;
+	memcpy(c->rcs_dem, c->rcs, sizeof(c->rcs_dem));
+	memset(c->jet_on, 0, sizeof(c->jet_on));
+	st->t_rcs = s->t;
+	st->jets_fired = 0;
+	if (!(p->rcs_ideal || st->mode <= LV_GRAVITY_TURN) && dt > 0.0) {
+		rcs_cfg(p, &rc);
+		set = st->mode <= LV_SEP2 ? 0 : 1;
+		fd = set == 1 && (st->mode == LV_COAST || st->mode == LV_CIRC || st->mode == LV_ORBIT) ? 1
+		   : set == 0 && st->mode == LV_PEG ? 2 : 0;
+		RCS_Step(&st->rcs, &rc, set, fd, s->t, dt, c->rcs_dem, s->cg_x, s->inertia, s->w, c->jet_on, &st->fdir);
+		c->rcs[0] = c->rcs[1] = c->rcs[2] = 0.0;
+		for (j = 0; j < LV_N_JET; j++)
+			st->jets_fired |= c->jet_on[j] > 0.0;
+	}
+	c->jet_ok = c->jet_latch = 0;
+	for (j = 0; j < LV_N_JET; j++)
+		c->jet_ok |= st->rcs.ok[j] << j;
+	for (j = 0; j < LV_N_POD; j++)
+		c->jet_latch |= st->rcs.latch_closed[j] << j;
+	c->n_ev = st->fdir.n_ev;
+	memcpy(c->ev, st->fdir.ev, sizeof(c->ev));
 }
 
 /* gravity with J2 (the Earth's axis is the inertial z axis) */
@@ -607,7 +683,8 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 		else if (reconfig == 2)       /* degraded: the blend may carry a fault up to the detection thresholds */
 			NAV_Reconfig(&st->nav, p->fd_thr_g[0] * 60.0 / p->fd_win[0], p->fd_thr_a[0] * 60.0 / p->fd_win[0], 100.0);
 		/* 3. navigation: strapdown and covariance */
-		in.coast = p->nav_coast && (st->mode == LV_COAST || st->mode == LV_ORBIT);
+		/* coast mode, except in frames whose IMU data contains a jet pulse (the jets push the stage sideways) */
+		in.coast = p->nav_coast && (st->mode == LV_COAST || st->mode == LV_ORBIT) && !st->jets_fired;
 		NAV_Step(&st->nav, &np, &in);
 		/* 4. star trackers: sensor processing, FDIR checks, navigation's gated update, FDIR's verdict */
 		if (p->nav_mode == 2)
@@ -624,6 +701,7 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 		/* 5. guidance and control on the estimate */
 		navigated(st, p, s, &sn);
 		gnc_step(st, p, &sn, c);
+		rcs_actuate(st, p, &sn, c);
 		/* telemetry */
 		memcpy(c->nav_r, st->nav.r, sizeof(c->nav_r));
 		memcpy(c->nav_v, st->nav.v, sizeof(c->nav_v));
@@ -641,8 +719,10 @@ void LV_Step(void *state, const LvParams *p, const LvSensors *s, LvCommands *c)
 			c->st_ok |= st->fdir.st_ok[k] << k;
 		c->n_ev = st->fdir.n_ev;
 		memcpy(c->ev, st->fdir.ev, sizeof(c->ev));
-	} else
+	} else {
 		gnc_step(st, p, s, c);
+		rcs_actuate(st, p, s, c);
+	}
 }
 
 static void gnc_step(LvState *st, const LvParams *p, const LvSensors *s, LvCommands *c)

@@ -364,12 +364,82 @@ def sketch_rcs_firing(path):
     plt.close(fig)
 
 
+def sketch_jet_signatures(path):
+    """Jet FDIR in moment space: each kick-stage jet's moment direction (its signature) and a residual that falls
+    inside one jet's acceptance cone"""
+    L = X_RING - X_CG
+    fig = plt.figure(figsize=(7.2, 6.0))
+    ax = fig.add_subplot(projection="3d")
+    setup(ax, 0.95, 32, -57)
+    for d, lab in (((1, 0, 0), "roll"), ((0, 1, 0), "pitch"), ((0, 0, 1), "yaw")):
+        d = np.array(d, float)
+        ax.plot(*np.array([-1.15 * d, 1.15 * d]).T, color=STRUCT, lw=0.8)
+        ax.text(*(1.25 * d), lab, color=INK2, fontsize=10, ha="center", va="center")
+    sig = {}
+    for name, (y, z), f in JETS:
+        r = np.array([-L, y, z])
+        m = np.cross(r, f)
+        m /= np.linalg.norm(m)
+        sig[name] = m
+        arrow(ax, (0, 0, 0), 0.9 * m, BLUE, name, lw=1.6, off=1.13, fs=10)
+    # a stuck-open J1: the residual lands near J1's signature, inside its 26 deg acceptance cone (cos > 0.9)
+    cone(ax, np.zeros(3), sig["J1"], math.acos(0.9), 0.9, AQUA, 0.12)
+    rot = np.array([0.0, 0.0, 0.14])
+    res = sig["J1"] + np.cross(rot, sig["J1"]) + np.array([0, 0, 0.08])
+    res = 0.78 * res / np.linalg.norm(res)
+    ax.quiver(0, 0, 0, *res, color=ORANGE, lw=2.8, arrow_length_ratio=0.14)
+    ax.text(*(res * 0.55 + np.array([0.0, 0.0, -0.17])), "residual", color=INK, fontsize=10, ha="center")
+    ax.text2D(0.02, 0.97, "Jet moment directions (kick stage, unit length) and a measured residual",
+              transform=ax.transAxes, color=INK, fontsize=11)
+    ax.text2D(0.02, 0.92, "The residual lies inside J1's cone (within 26 deg): J1 is stuck open",
+              transform=ax.transAxes, color=INK2, fontsize=9.5)
+    fig.savefig(path, dpi=130, bbox_inches="tight", pad_inches=0.05)
+    plt.close(fig)
+
+
+def chart_latch_search(path, csv_path, t_fault=300.0, tests=(300.73, 301.77, 302.80), t_found=303.83):
+    """The latch-valve isolation search for a stuck-open stage-2 jet (lv/fly.py --fault jetA6:open@300 --rec 0.05):
+    roll moment demanded and roll rate, with the pod tests shaded. Event times from the flight's FDIR log."""
+    r = load(csv_path)
+    t, m, p = r["t_s"], r["rcs_roll_nm"], r["roll_rate_dps"]
+    k = (t >= t_fault - 1.5) & (t <= t_found + 4.0)
+    fig, axs = plt.subplots(2, 1, figsize=(8.4, 5.4), sharex=True)
+    for ax, y, lab in ((axs[0], m[k], "roll moment demanded [N·m]"), (axs[1], p[k], "roll rate [deg/s]")):
+        ends = list(tests[1:]) + [t_found]
+        for i, (a0, a1) in enumerate(zip(tests, ends)):
+            ax.axvspan(a0, a1, color=STRUCT, alpha=0.25 if i % 2 == 0 else 0.4, lw=0)
+        ax.axvspan(t_found, t[k][-1], color=AQUA, alpha=0.12, lw=0)
+        ax.axvline(t_fault, color=INK2, lw=1.0, ls="--")
+        ax.axhline(0, color=STRUCT, lw=0.8)
+        ax.plot(t[k], y, color=BLUE, lw=2.0)
+        ax.set_ylabel(lab, color=INK, fontsize=10)
+        ax.tick_params(colors=INK2, labelsize=9)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+        for sp in ("left", "bottom"):
+            ax.spines[sp].set_color(STRUCT)
+    y0 = axs[0].get_ylim()[1]
+    axs[0].text(t_fault + 0.05, y0, "A6 sticks open", color=INK, fontsize=9, va="top")
+    for i, a0 in enumerate(tests):
+        axs[0].text(a0 + 0.08, y0 * 0.55 if y0 > 0 else y0, "pod %d\nclosed" % i, color=INK, fontsize=9, va="top")
+    axs[0].text(t_found + 0.08, y0 * 0.55, "pod 2 stays closed:\nA6 found", color=INK, fontsize=9, va="top")
+    axs[1].set_xlabel("time from lift-off [s]", color=INK, fontsize=10)
+    axs[0].set_title("Latch-valve isolation search on stage 2 (stuck-open jet A6, stellar navigation)", color=INK, fontsize=11, loc="left")
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--latch":     # the search chart from a jetA6:open@300 flight (6.14)
+        chart_latch_search(os.path.join(HERE, "chart_latch_search.png"), sys.argv[2])
+        sys.exit()
     csv_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "results", "electron", "trajectory.csv")
     sketch_avionics(os.path.join(HERE, "sketch_avionics.png"))
     sketch_trackers(os.path.join(HERE, "sketch_trackers.png"))
     sketch_rcs_layout(os.path.join(HERE, "sketch_rcs_layout.png"))
     sketch_rcs_firing(os.path.join(HERE, "sketch_rcs_firing.png"))
+    sketch_jet_signatures(os.path.join(HERE, "sketch_jet_signatures.png"))
     if os.path.exists(csv_path):
         sketch_mission(os.path.join(HERE, "sketch_mission.png"), csv_path)
     else:

@@ -59,7 +59,12 @@ enum {
 	EV_ST_SUSPECT,           /* tracker persistently rejected, no second opinion yet (value: last d2) */
 	EV_IMU_SOFT,             /* isolated by the long-window (soft fault) test (value: normalized deviation) */
 	EV_NAV_DEGRADED,         /* two IMUs disagree: navigation told the blended bias is unknown (value: units) */
-	EV_ST_XCHECK             /* tracker-to-tracker check made (value: residual difference, arcsec) */
+	EV_ST_XCHECK,            /* tracker-to-tracker check made (value: residual difference, arcsec) */
+	EV_JET_OPEN,             /* reaction jet stuck open (unit: jet; value: residual moment, N m) */
+	EV_JET_CLOSED,           /* reaction jet failed closed (unit: jet; value: residual moment, N m) */
+	EV_RCS_LATCH,            /* latch valve closed on a pod (unit: pod; value: the jet that caused it) */
+	EV_RCS_TEST,             /* isolation search: pod latch closed to test it (unit: pod; value: roll residual, N m) */
+	EV_RCS_NOTFOUND          /* isolation search tried every candidate pod without the residual going away */
 };
 
 typedef struct {

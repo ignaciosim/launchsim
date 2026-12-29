@@ -154,6 +154,73 @@
     <moment name="rcs_yaw" frame="BODY">
       <direction> <x> 0 </x> <y> 0 </y> <z> 1 </z> </direction>
     </moment>
+    <!-- individual reaction jets (step 7): set A on stage 2's aft skirt (x 5.9 m, 15 N), set B on the kick stage's aft
+         ring (x 3.1 m, 5 N); four pods at 90 deg, two tangential jets each. Location: structural frame (x aft, y right,
+         z up); direction: body frame (x forward, y right, z down). The harness sets each magnitude [lbf] every step. -->
+    <force name="jet_A1" frame="BODY">
+      <location unit="M"> <x> 5.90 </x> <y> 0.60 </y> <z> 0.00 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> 1 </z> </direction>
+    </force>
+    <force name="jet_A2" frame="BODY">
+      <location unit="M"> <x> 5.90 </x> <y> 0.60 </y> <z> 0.00 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> -1 </z> </direction>
+    </force>
+    <force name="jet_A3" frame="BODY">
+      <location unit="M"> <x> 5.90 </x> <y> -0.60 </y> <z> 0.00 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> 1 </z> </direction>
+    </force>
+    <force name="jet_A4" frame="BODY">
+      <location unit="M"> <x> 5.90 </x> <y> -0.60 </y> <z> 0.00 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> -1 </z> </direction>
+    </force>
+    <force name="jet_A5" frame="BODY">
+      <location unit="M"> <x> 5.90 </x> <y> 0.00 </y> <z> -0.60 </z> </location>
+      <direction> <x> 0 </x> <y> 1 </y> <z> 0 </z> </direction>
+    </force>
+    <force name="jet_A6" frame="BODY">
+      <location unit="M"> <x> 5.90 </x> <y> 0.00 </y> <z> -0.60 </z> </location>
+      <direction> <x> 0 </x> <y> -1 </y> <z> 0 </z> </direction>
+    </force>
+    <force name="jet_A7" frame="BODY">
+      <location unit="M"> <x> 5.90 </x> <y> 0.00 </y> <z> 0.60 </z> </location>
+      <direction> <x> 0 </x> <y> 1 </y> <z> 0 </z> </direction>
+    </force>
+    <force name="jet_A8" frame="BODY">
+      <location unit="M"> <x> 5.90 </x> <y> 0.00 </y> <z> 0.60 </z> </location>
+      <direction> <x> 0 </x> <y> -1 </y> <z> 0 </z> </direction>
+    </force>
+    <force name="jet_B1" frame="BODY">
+      <location unit="M"> <x> 3.10 </x> <y> 0.60 </y> <z> 0.00 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> 1 </z> </direction>
+    </force>
+    <force name="jet_B2" frame="BODY">
+      <location unit="M"> <x> 3.10 </x> <y> 0.60 </y> <z> 0.00 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> -1 </z> </direction>
+    </force>
+    <force name="jet_B3" frame="BODY">
+      <location unit="M"> <x> 3.10 </x> <y> -0.60 </y> <z> 0.00 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> 1 </z> </direction>
+    </force>
+    <force name="jet_B4" frame="BODY">
+      <location unit="M"> <x> 3.10 </x> <y> -0.60 </y> <z> 0.00 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> -1 </z> </direction>
+    </force>
+    <force name="jet_B5" frame="BODY">
+      <location unit="M"> <x> 3.10 </x> <y> 0.00 </y> <z> -0.60 </z> </location>
+      <direction> <x> 0 </x> <y> 1 </y> <z> 0 </z> </direction>
+    </force>
+    <force name="jet_B6" frame="BODY">
+      <location unit="M"> <x> 3.10 </x> <y> 0.00 </y> <z> -0.60 </z> </location>
+      <direction> <x> 0 </x> <y> -1 </y> <z> 0 </z> </direction>
+    </force>
+    <force name="jet_B7" frame="BODY">
+      <location unit="M"> <x> 3.10 </x> <y> 0.00 </y> <z> 0.60 </z> </location>
+      <direction> <x> 0 </x> <y> 1 </y> <z> 0 </z> </direction>
+    </force>
+    <force name="jet_B8" frame="BODY">
+      <location unit="M"> <x> 3.10 </x> <y> 0.00 </y> <z> 0.60 </z> </location>
+      <direction> <x> 0 </x> <y> -1 </y> <z> 0 </z> </direction>
+    </force>
   </external_reactions>
 
   <aerodynamics>

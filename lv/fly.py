@@ -9,7 +9,7 @@ Default: stage 2 inserts into a 200 x 500 km transfer orbit, the kick stage coas
 Pad: Mahia LC-1 (New Zealand). The harness turns the flight software's commands into the plant's inputs
 (throttles; gimbal angles through an actuator model: lag, rate limit, travel limit; reaction-jet roll moment;
 hold-down release; stage-1 and fairing jettison by dropping their point masses) and its state into the sensors
-(truth for now: navigation and sensor models come later). Records every 0.5 s to CSV (SI) and prints the orbit.
+(truth for now: navigation and sensor models come later). Records every 0.5 s (--rec) to CSV (SI) and prints the orbit.
 """
 import argparse
 import csv
@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 import jsbsim  # noqa: E402
-from fsw import FlightSoftware, MODES, M, EVENTS, EV_N  # noqa: E402
+from fsw import FlightSoftware, MODES, M, EVENTS, EV_N, JET_NAMES  # noqa: E402
 
 FT, LBF, SLUG, SLUGFT2, PSF = 0.3048, 4.4482216, 14.5939, 1.35582, 47.880259
 MU, RE, OMEGA = 3.986004418e14, 6378137.0, 7.292115e-5
@@ -127,6 +127,8 @@ FAULTS = {
 	"stale": "tracker: repeats its last message (same time tag)",
 	"bad": "tracker: attitude off by a fixed rotation [deg] (a corrupted catalogue or a bad match)",
 	"tag": "tracker: time tag late by [s] (a clock fault)",
+	"open": "reaction jet (jetA1..A8 on stage 2, jetB1..B8 on the kick stage): valve stuck open",
+	"closed": "reaction jet: valve failed closed (no thrust when commanded)",
 }
 
 
@@ -135,9 +137,48 @@ def parse_fault(spec):
 	unit, rest = spec.split(":", 1)
 	kind, rest = rest.split("@", 1)
 	t, val = (rest.split("=", 1) + [None])[:2]
-	if kind not in FAULTS or not (unit.startswith("imu") or unit.startswith("st")):
-		raise SystemExit("bad --fault %r: unit imuN or stN, kinds %s" % (spec, ", ".join(FAULTS)))
+	if kind not in FAULTS or not (unit.startswith("imu") or unit.startswith("st") or unit[3:] in JET_NAMES):
+		raise SystemExit("bad --fault %r: unit imuN, stN or jetA1..jetB8, kinds %s" % (spec, ", ".join(FAULTS)))
 	return unit, kind, float(t), float(val) if val is not None else 1.0
+
+
+JET_ISP = {"A": 70.0, "B": 220.0}      # cold nitrogen on stage 2, hydrazine on the kick stage (assumed) [s]
+JET_SPREAD = 0.03                     # thrust of each jet vs its nominal, 1 sigma, drawn once
+
+
+class Jets:
+	"""The reaction jets as hardware: each jet's actual thrust (nominal plus a fixed spread), its valve (on for the
+	commanded time at the start of each frame), the latch valve of its pod (commanded by the flight software), the
+	stage it belongs to (set A leaves with stage 2), and injected valve faults (stuck open, failed closed). The
+	impulse of each plant step is exact: a pulse shorter than the step is applied as its average force."""
+
+	def __init__(self, p, rng, faults=()):
+		self.F = np.array(p.jet_F[:]) * (1.0 + rng.normal(0, JET_SPREAD, len(JET_NAMES)))
+		self.faults = {}
+		for unit, kind, t, _ in faults:
+			self.faults[JET_NAMES.index(unit[3:])] = (kind, t)
+		self.impulse = {"A": 0.0, "B": 0.0}
+		self.pulses = {"A": 0, "B": 0}
+		self.was_on = np.zeros(len(JET_NAMES), bool)
+
+	def magnitudes(self, c, t, sub, dt, stage2_on):
+		"""force of each jet over this plant step [N]"""
+		out = np.zeros(len(JET_NAMES))
+		for j in range(len(JET_NAMES)):
+			s = JET_NAMES[j][0]
+			if (s == "A" and not stage2_on) or (c.jet_latch >> (j // 2) & 1):
+				continue
+			frac = min(max(c.jet_on[j] - sub * dt, 0.0), dt) / dt
+			kind, t0 = self.faults.get(j, (None, 0.0))
+			if kind and t >= t0:
+				frac = 1.0 if kind == "open" else 0.0
+			out[j] = self.F[j] * frac
+			self.impulse[s] += out[j] * dt
+			on = frac > 0.0
+			if on and not self.was_on[j]:
+				self.pulses[s] += 1
+			self.was_on[j] = on
+		return out
 
 
 class Imu:
@@ -368,8 +409,11 @@ class Plant:
 		s.lat0 = math.atan2(s.r[2], math.hypot(s.r[0], s.r[1]))
 		s.prop[:] = [(f["propulsion/tank[%d]/contents-lbs" % i] + f["propulsion/tank[%d]/contents-lbs" % (i + 1)]) * 0.45359237 for i in (0, 2, 4)]
 
-	def act(self, c, gimbal_max, dt):
+	def act(self, c, gimbal_max, dt, sub=0, jets=None):
 		f = self.f
+		if jets is not None:
+			for j, F in enumerate(jets.magnitudes(c, f["simulation/sim-time-sec"], sub, dt, not self.sep2)):
+				f["external_reactions/jet_%s/magnitude" % JET_NAMES[j]] = F / LBF
 		f["fcs/throttle-cmd-norm[2]"] = c.throttle[2]
 		for i in (0, 1):
 			f["fcs/throttle-cmd-norm[%d]" % i] = c.throttle[i]
@@ -398,7 +442,7 @@ class Plant:
 COLS = ["t_s", "mode", "alt_km", "downrange_km", "v_inertial_mps", "v_air_mps", "mach", "qbar_kpa", "alpha_deg", "beta_deg",
         "theta_deg", "att_err_deg", "gimbal_pitch_deg", "gimbal_yaw_deg", "rcs_roll_nm", "rcs_pitch_nm", "rcs_yaw_nm", "roll_rate_dps", "mass_kg",
         "thrust_kn", "accel_g", "tgo_s", "vn_mps", "perigee_km", "apogee_km", "incl_deg", "r_alt_km", "sma_alt_km", "throttle", "blend", "peg_limited",
-        "nav_pos_err_m", "nav_vel_err_mps", "nav_att_err_deg", "nav_sig_pos_m", "nav_sig_vel_mps", "nav_sig_att_deg", "st_status", "nav_fixes", "imu_ok", "st_ok", "imu_used"]
+        "nav_pos_err_m", "nav_vel_err_mps", "nav_att_err_deg", "nav_sig_pos_m", "nav_sig_vel_mps", "nav_sig_att_deg", "st_status", "nav_fixes", "imu_ok", "st_ok", "imu_used", "jets_on", "jet_ok", "jet_latch"]
 
 
 def main():
@@ -408,6 +452,7 @@ def main():
 	ap.add_argument("--peri", type=float, default=200.0, help="transfer-orbit perigee [km] for the kick stage (0: no kick stage)")
 	ap.add_argument("--incl", type=float, default=97.4, help="target inclination [deg]")
 	ap.add_argument("--tmax", type=float, default=12000.0)
+	ap.add_argument("--rec", type=float, default=0.5, help="CSV record interval [s]")
 	ap.add_argument("--coast", type=float, default=60.0, help="keep flying this long after cutoff [s] (5700: one orbit at 500 km)")
 	ap.add_argument("--set", nargs="*", default=[], help="flight software parameters, name=value")
 	ap.add_argument("--nav", choices=("truth", "inertial", "stellar"), default="truth",
@@ -431,16 +476,18 @@ def main():
 		over.update({"nav_mode": 1 if a.nav == "inertial" else 2, "jd0": jd_of(a.utc),
 		             "nav_sig_tilt0": e["tilt"], "nav_sig_az0": e["az"], "nav_sig_bg0": e["bg"], "nav_sig_ba0": e["ba"],
 		             "nav_arw": e["arw"], "nav_vrw": e["vrw"], "n_imu": a.imus, "n_st": a.trackers})
-	ints = ("nav_mode", "nav_nutation", "southward", "st_rej_max", "nav_coast", "n_imu", "n_st", "fd_persist", "fd_stuck_n")
+	ints = ("nav_mode", "nav_nutation", "southward", "st_rej_max", "nav_coast", "n_imu", "n_st", "fd_persist", "fd_stuck_n", "rcs_ideal", "fd_jet", "fd_jet_win", "fd_jet_persist")
 	fsw = FlightSoftware(**{k: (int(v) if k in ints else v) for k, v in over.items()})
 	if a.nav != "truth" and "fd" in IMU[a.imu]:                     # FDIR thresholds for this IMU grade
 		fd = IMU[a.imu]["fd"]
 		fsw.p.fd_thr_g[:], fsw.p.fd_thr_a[:] = fd["g"], fd["a"]
 	plant = Plant()
 	plant.sense(fsw.s)
+	faults = [parse_fault(x) for x in a.fault]
+	jets = Jets(fsw.p, np.random.default_rng(a.seed + 1000), [x for x in faults if x[0].startswith("jet")])
 	if a.nav != "truth":
 		rng = np.random.default_rng(a.seed)
-		dev = Devices(fsw.p, a.imu, rng, a.utc, [parse_fault(x) for x in a.fault])
+		dev = Devices(fsw.p, a.imu, rng, a.utc, [x for x in faults if not x[0].startswith("jet")])
 		r_, v_, C_, w_ = plant.truth()
 		dev.plant_step(r_, v_, C_, w_)
 		# pad alignment: levelling leaves a small tilt, gyrocompassing (or an optical transfer) an azimuth error
@@ -468,7 +515,7 @@ def main():
 				dev.frame(fsw.s, fsw.s.t, fsw.s.t - t_frame, C_, w_, r_, plant.fairing_off)
 				t_frame = fsw.s.t
 			c = fsw.step()
-			if dev and c.n_ev > n_ev:
+			if c.n_ev > n_ev:
 				for k in range(n_ev, c.n_ev):
 					ev = c.ev[k % EV_N]
 					fdir_log.append((ev.t, EVENTS.get(ev.code, str(ev.code)), ev.unit, ev.val))
@@ -484,7 +531,7 @@ def main():
 					transfer = elements(np.array(fsw.s.r), np.array(fsw.s.v))
 				if dev and c.mode in (M["STAGING"], M["SEP2"], M["CIRC"], M["ORBIT"]):
 					nav_at[MODES[c.mode]] = nav_errors(c, plant)
-		plant.act(c, fsw.p.gimbal_max, DT)
+		plant.act(c, fsw.p.gimbal_max, DT, step % CTRL_EVERY, jets)
 		f.run()
 		step += 1
 		if dev:
@@ -523,14 +570,15 @@ def main():
 			m = f["inertia/mass-slugs"] * SLUG
 			rows.append([t, c.mode, alt / 1e3, dr, np.linalg.norm(v), f["velocities/vt-fps"] * FT, f["velocities/mach"], qbar / 1e3,
 			             f["aero/alpha-deg"], f["aero/beta-deg"], f["attitude/theta-deg"], c.att_err_deg,
-			             math.degrees(plant.gim[eng, 0]), math.degrees(plant.gim[eng, 1]), c.rcs[0], c.rcs[1], c.rcs[2], math.degrees(f["velocities/p-rad_sec"]),
+			             math.degrees(plant.gim[eng, 0]), math.degrees(plant.gim[eng, 1]), c.rcs_dem[0], c.rcs_dem[1], c.rcs_dem[2], math.degrees(f["velocities/p-rad_sec"]),
 			             m, sum(f["propulsion/engine[%d]/thrust-lbs" % i] for i in (0, 1, 2)) * LBF / 1e3,
 			             math.sqrt(sum((f["forces/fb%s-total-lbs" % k] * LBF / m) ** 2 for k in "xyz")) / 9.80665,
 			             c.tgo, c.vn, pe, apo, inc, (np.linalg.norm(r) - RE) / 1e3, (pe + apo) / 2.0,
 			             c.throttle[1] if c.mode >= M["PEG"] else c.throttle[0], c.blend, c.peg_limited]
 			            + (list(nav_errors(c, plant)) + [c.nav_sig[0], c.nav_sig[1], math.degrees(c.nav_sig[2]), (fsw.s.st_status[0] if fsw.s.st_new[0] else -1), c.nav_fixes, c.imu_ok, c.st_ok, c.imu_used]
-			               if dev else [float("nan")] * 6 + [-1, 0, 0, 0, 0]))
-			next_rec += 0.5
+			               if dev else [float("nan")] * 6 + [-1, 0, 0, 0, 0])
+			            + [sum(1 for x in c.jet_on if x > 0), c.jet_ok, c.jet_latch])
+			next_rec += a.rec
 		if t >= a.tmax or (t_cut is not None and t >= t_cut + a.coast):
 			break
 	os.makedirs(a.out, exist_ok=True)
@@ -566,6 +614,17 @@ def main():
 		for k in ("STAGING", "SEP2", "CIRC", "ORBIT"):
 			if k in nav_at:
 				print("  nav error at %-8s position %8.1f m, velocity %6.2f m/s, attitude %7.4f deg" % ((k,) + nav_at[k]))
+	if not fsw.p.rcs_ideal:
+		g0 = 9.80665
+		print("reaction jets: set A (stage 2) %.0f N s in %d pulses = %.3f kg of cold gas; set B (kick stage) %.0f N s in %d pulses = %.3f kg of hydrazine" % (
+			jets.impulse["A"], jets.pulses["A"], jets.impulse["A"] / (JET_ISP["A"] * g0),
+			jets.impulse["B"], jets.pulses["B"], jets.impulse["B"] / (JET_ISP["B"] * g0)))
+		off = [JET_NAMES[j] for j in range(len(JET_NAMES)) if not c.jet_ok >> j & 1]
+		if off:
+			print("  jets out of selection: %s; pod latches closed: %s" % (", ".join(off), [p for p in range(8) if c.jet_latch >> p & 1]))
+		if not dev:
+			for t_, name, unit, val in fdir_log[:20]:
+				print("    T+%8.2f  %-13s unit %2d  value %.4g" % (t_, name, unit, val))
 	if transfer:
 		print("stage-2 cutoff: transfer orbit %.1f x %.1f km, inclination %.3f deg" % transfer[:3])
 	print("final: perigee %.1f km, apogee %.1f km, inclination %.3f deg (target %g km circular, %.2f deg); propellant left: stage 2 %.1f kg%s, kick stage %.2f kg" % (

@@ -21,6 +21,7 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 4 | Hardening: throttling (4.5 g cap, 30 kPa max-q limiter), propellant guard in the stage-2 guidance, smooth stage-1 → stage-2 hand-over | Same orbit (498 x 503 km); max q 35.6 → 30.4 kPa, peak 5.6 → 4.5 g, attitude step at stage-2 start 23° → 1°, and an impossible target now fails gracefully |
 | 5 | Avionics: IMU and star tracker modelled as real units (raw messages, mountings, time tags, status), sensor processing, strapdown navigation with a 15-state stellar-inertial Kalman filter; guidance flies on the estimate | Inclination error 0.004° mean (navigation-grade IMU + star tracker) against 0.019° with the IMU alone (5 draws each) |
 | 6 | Redundancy and FDIR: three IMUs, two star trackers, fault injection on any unit; checks, a two-level cross-channel vote, mid-value selection, tracker-to-tracker arbitration, degraded mode, event log | 15 injected faults: every single-unit fault handled with the orbit unchanged (within 0.6 km); undetectable ones flown through; the single-tracker case shows the single-string risk |
+| 7 | Reaction jets modelled individually: 16 jets as forces at their places, jet selection, pulse modulation, latch valves, jet faults; jet FDIR by momentum residuals, and a latch-valve isolation search on stage 2 | Same orbit (499.2 × 501.5 km) with no false alarms; 6 jet faults all isolated to the right jet (within 1–4 s, or when first needed) with the orbit unchanged; jet propellant 0.09 kg cold gas + 0.03 kg hydrazine |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
@@ -50,7 +51,7 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
 3. [Rocket primer: the ideas behind every piece](#3-rocket-primer-the-ideas-behind-every-piece)
 4. [The vehicle model](#4-the-vehicle-model)
 5. [The flight software](#5-the-flight-software)
-6. [Avionics: sensors, sensor processing and navigation](#6-avionics-sensors-sensor-processing-and-navigation)
+6. [Avionics: sensors, navigation, FDIR and reaction jets](#6-avionics-sensors-navigation-fdir-and-reaction-jets)
 7. [The simulation harness](#7-the-simulation-harness)
 8. [Results of the reference mission](#8-results-of-the-reference-mission)
 9. [Things that went wrong along the way (and what they teach)](#9-things-that-went-wrong-along-the-way-and-what-they-teach)
@@ -106,6 +107,7 @@ its target, the third line ends with `PEG WAS PROPELLANT-LIMITED (target out of 
 | `--incl` | 97.4 | Target inclination [deg] (97.4 deg at 500 km is sun-synchronous) |
 | `--coast` | 60 | Keep simulating this long after the final burn [s]. With 5800 (one orbit) it also reports the altitude range over that orbit |
 | `--tmax` | 12000 | Hard stop [s] |
+| `--rec` | 0.5 | CSV record interval [s] (0.05 for a close look at a transient) |
 | `--set name=value ...` | | Override any flight-software parameter (see [5.6](#56-parameters)) |
 | `--out` | results/electron | Output folder (`trajectory.csv`, `summary.txt`) |
 
@@ -123,12 +125,14 @@ and it stops with an error if the library's data structures no longer match the 
 | `fsw/lv_gnc.h`, `fsw/lv_gnc.c` | The flight software (C99): sequencing, guidance, attitude control, throttle; the top-level `LV_Step` |
 | `fsw/lv_sp.h`, `fsw/lv_sp.c` | Sensor processing: raw IMU and star-tracker messages into navigation inputs; J2000 → launch frame (chapter 6) |
 | `fsw/lv_nav.h`, `fsw/lv_nav.c` | Navigation: strapdown inertial navigation and the 15-state Kalman filter with star-tracker updates (chapter 6) |
+| `fsw/lv_fdir.h`, `fsw/lv_fdir.c` | Sensor FDIR: unit checks, the cross-channel vote, mid-value selection, tracker arbitration, the event log (6.9–6.12) |
+| `fsw/lv_rcs.h`, `fsw/lv_rcs.c` | The reaction-jet subsystem: jet selection, pulse modulation, jet FDIR and the latch-valve isolation search (6.13–6.15) |
 | `build.sh` | Compiles the flight software into a shared library with strict warnings-as-errors flags |
 | `lv/fsw.py` | Python binding of the library (ctypes): the C structures mirrored in Python |
-| `lv/fly.py` | The simulation harness. It runs JSBSim, models the avionics units (IMU, star tracker), feeds the flight software and applies its commands, then records and reports |
+| `lv/fly.py` | The simulation harness. It runs JSBSim, models the avionics units (IMU, star tracker, reaction jets), feeds the flight software and applies its commands, then records and reports |
 | `lv/plot.py` | The overview plot |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
-| `docs/` | Images used by this README; `sketches.py` draws the 3D sketches |
+| `docs/` | Images used by this README; `sketches.py` draws the 3D sketches (and, with `--latch CSV`, the isolation-search chart) |
 | `results/` | Outputs (gitignored) |
 
 This structure follows the autoland project's MIL ("model in the loop") pattern. The flight software is plain C with
@@ -416,13 +420,16 @@ that matters.
 
 ### 4.5 Reaction jets
 
-**What the simulation does.** Three `external_reactions` moments, one about each body axis: `rcs_roll`,
-`rcs_pitch`, `rcs_yaw`. They are pure moments with no translation. The flight software asks for a moment in N·m
-with a limit of ±50 N·m, and the harness applies it directly. This idealizes real thrusters, which sit at
-particular places, push in particular directions, and fire on/off pulses.
+**What the simulation does.** Since step 7, the 16 jets designed below are in the vehicle model, each one a JSBSim
+`external_reactions` force at its place, pushing in its direction: 8 × 15 N on stage 2's aft skirt (set A) and
+8 × 5 N on the kick stage's aft ring (set B). JSBSim works out each jet's moment about the CG of the moment,
+including the sideways push a jet makes. The flight software fires them as on/off pulses (6.13). Stage 1 keeps
+three pure moments, `rcs_roll`, `rcs_pitch` and `rcs_yaw`, as a stand-in for rolling a cluster by differential
+gimbal (below). Until step 6 those pure moments, limited to ±50 N·m, did everything; `--set rcs_ideal=1` brings
+that back.
 
-**What real jets would look like.** The rest of this section designs the jets those moments stand for, and shows
-how such a design is reached. The numbers come from the vehicle model and the reference flight.
+**How the jets were designed.** The rest of this section shows how such a design is reached. The numbers come from
+the vehicle model and the reference flight (flown with the ideal moments, before the jets existed).
 
 #### Where the jets are needed
 
@@ -530,10 +537,9 @@ Firing pairs:
   interstage until stage separation, which is exactly when they're first needed.
 - *Size:* 2·2.0 m·F = 50 N·m gives F = 12.5 N; 15 N jets, again 8 of them in 4 pods.
 
-**What modelling real jets would add.** The idealized moments hide what makes RCS an avionics subject:
-pulse-width modulation (turning a requested moment into on/off pulses), minimum impulse bits, the limit cycle,
-jets that fail closed or stuck open (an FDIR case: detect a jet firing when it shouldn't, isolate its valve), and the
-propellant actually used. That is a natural next step for launchsim.
+**From design to flight software.** Ideal moments hide what makes RCS an avionics subject: turning a requested
+moment into on/off pulses, minimum impulse bits, the limit cycle, jets that fail closed or stuck open, and the
+propellant actually used. Step 7 models all of these; 6.13–6.15 describe how.
 
 ---
 
@@ -552,7 +558,7 @@ LV_Step(state, &p, &sensors, &cmd);   // every control cycle (60 Hz)
 
 | Inputs (`LvSensors`) | Outputs (`LvCommands`) |
 |---|---|
-| Time; inertial position and velocity; attitude matrix (body→ECI); body rates; air-relative velocity in body axes; accelerometer specific force; dynamic pressure; altitude; mass, CG, inertia; engine thrusts; usable propellant left per stage (tank gauging) | Throttle per engine (0–1); gimbal pitch and yaw for stages 1 and 2; reaction-jet moments (roll, pitch, yaw); discrete events (release, stage-1 separation, fairing jettison, stage-2 separation); telemetry: mode, commanded direction, attitude error, time to go, guidance coefficients, out-of-plane speed, "PEG propellant-limited" flag, "blending" flag |
+| Time; inertial position and velocity; attitude matrix (body→ECI); body rates; air-relative velocity in body axes; accelerometer specific force; dynamic pressure; altitude; mass, CG, inertia; engine thrusts; usable propellant left per stage (tank gauging) | Throttle per engine (0–1); gimbal pitch and yaw for stages 1 and 2; reaction-jet moments (roll, pitch, yaw: applied as ideal moments on stage 1 only), and from step 7 the on-time of each of the 16 jets and the pod latch-valve commands; discrete events (release, stage-1 separation, fairing jettison, stage-2 separation); telemetry: mode, commanded direction, attitude error, time to go, guidance coefficients, out-of-plane speed, "PEG propellant-limited" flag, "blending" flag |
 
 For now the "sensors" are the simulator's true values. Mass, CG, inertia and thrust are also truth; a real vehicle
 would estimate them. Replacing truth with sensor and navigation models is a planned next step.
@@ -750,7 +756,7 @@ All are in `LvParams` (see `lv_gnc.h`). Override any of them from the command li
 
 ---
 
-## 6. Avionics: sensors, sensor processing and navigation
+## 6. Avionics: sensors, navigation, FDIR and reaction jets
 
 Up to step 4, the flight software read the simulator's true position, velocity and attitude. A real launcher has
 no such thing. It knows where it is only through its sensors, and everything it does (guidance, control,
@@ -1149,6 +1155,157 @@ the report lists each tracker's messages by status.
 | `st_age_max`, `st_rej_max` | 0.5 s, 25 | Oldest usable fix; rejections before a verdict |
 | `st_xgate`, `st_hold` | 200″, 1800 s | Tracker-to-tracker agreement; longest wait for a second opinion (try 60 s: 8.6) |
 
+### 6.13 Reaction jets as an avionics subsystem (`fsw/lv_rcs.c`)
+
+Attitude control (5.4) works out a moment: so many N·m about roll, pitch and yaw. Until step 6 the harness applied
+that moment directly. A real vehicle can't: it has valves that are either open or shut, in fixed places. Turning
+the moment into valve commands is a subsystem of its own, and a classic piece of launcher and spacecraft avionics:
+
+```
+attitude control ──moment──► jet selection ──duty per jet──► pulse modulator ──on-times──► valve drivers ──► jets
+     (5.4)                    which jets,                     on/off pulses,                (16 + 8 latch    (harness:
+                              how hard                        ≥ 10 ms each                   valves)          JSBSim forces)
+                                  ▲                                                                              │
+                                  └───────── jet FDIR: the impulse commanded vs the rate change the gyros saw ◄───┘
+```
+
+**Which jets are active.** Stage 1 keeps the ideal roll moment. From the staging gap until stage-2 separation, set
+A flies (staging gap, roll during the stage-2 burn, the separation second). From then on, set B (coast, kick burn,
+orbit). Set A leaves with stage 2: the harness stops applying its forces at separation.
+
+**Jet selection.** Each jet's moment per newton follows from its position and direction (mission data, the tables
+in 4.5) and the CG of the moment. The flight software reads the CG from the vehicle's mass-properties model; in
+launchsim, JSBSim's, as with the gimbal (5.1). Selection then asks: which jets, each on for what fraction of the
+frame, give the demanded moment? It is a small non-negative least-squares problem. Every subset of up to four
+available jets is solved; subsets needing a negative duty (a jet "pulling") are discarded; the best match wins. The
+cost also counts the net force, weighted by 0.1 m, so a couple (pure moment) beats a pair that pushes the stage
+sideways. Among equals, fewer jets win. If a jet would need more than 100 %, every duty is scaled down together, so
+the moment keeps its direction. Many flight systems use a fixed **jet-select table** instead: for each sign
+combination of roll, pitch and yaw demand, which jets fire. A table is simpler to verify. The solver adapts by
+itself to the CG moving and to jets taken out by FDIR; a table needs a version for every failure case.
+
+**Pulse modulation.** The frame is 16.7 ms (60 Hz). A valve can't usefully open for less than 10 ms (`jet_tmin`):
+below that the thrust never builds up, and the impulse is unrepeatable. Each jet has an accumulator. Every frame
+the wanted on-time (duty × frame) is added. Once the accumulator reaches 10 ms, the jet fires for what it holds (up
+to the whole frame), and the rest carries over. With no demand, a leftover fades by 20 % per frame. A small demand
+becomes sparse 10 ms pulses (pulse-frequency modulation); a large one, long or continuous firing (pulse-width
+modulation). The average impulse is what attitude control asked for. Attitude hold in the coast becomes a limit
+cycle of small pulses, the effect sized in 4.5.
+
+**The jets as hardware** (harness, class `Jets`). Each jet's real thrust differs from its nominal by a random 3 %
+(1σ, drawn once per flight); the flight software assumes nominal. The impulse of each 120 Hz plant step is exact: a
+10 ms pulse is full thrust for the first 8.3 ms step and 20 % thrust for the second. Each pod of two jets sits
+behind a latch valve the flight software can close. Faults: a valve stuck open (fires all the time, whatever is
+commanded) or failed closed (never fires). The harness counts impulse and pulses per set, and converts the impulse to
+propellant mass with assumed specific impulses of 70 s (cold nitrogen, set A) and 220 s (hydrazine, set B).
+
+**What it changes for navigation.** In the coast, navigation ignores the accelerometers (6.6): in free fall they
+read only their noise and bias. But jets push the stage. A pitch pair pushes 10 N on 210 kg; over a coast of
+corrections that adds up to centimetres per second. So frames whose IMU data contains a jet pulse are integrated,
+and the rest still skipped.
+
+### 6.14 Jet FDIR: finding a jet that misbehaves
+
+A failed jet is dangerous in two ways. One **stuck open** pushes all the time: the stage turns, the remaining jets
+fight it, and the propellant drains. Without FDIR, a stuck-open stage-2 jet burns 10.5 kg of cold gas in the
+remaining 230 s of the stage-2 burn (8.7); the budget is a fraction of a kilogram. One **failed closed** quietly
+removes control authority, which matters when the stage has to turn. The one cure for a stuck valve is the
+**latch valve** upstream of the pod: closing it also takes out the pod's healthy jet. The layout keeps every axis
+controllable with any one pod closed.
+
+The physics behind detection: over a short window, the change in the stage's angular momentum equals the moments
+that acted on it. If the jets are the only significant moment, the gyros can check the jets.
+
+**Method 1, the kick stage (coast, kick burn, orbit).** Nothing else turns the stage: gravity gradient is about
+10⁻⁴ N·m; the kick engine's misalignment about 0.6 N·m. Every 0.5 s window the flight software computes
+- the momentum change measured: `ΔH = I · (ω_end − ω_start)`, from the navigated (bias-corrected) gyro rates;
+- the momentum change expected: `Σ t_j · F_j · m_j`, the commanded on-times times thrust times each jet's moment per
+  newton;
+- the residual between them.
+
+Each jet's moment points in its own direction (the 4.5 table: eight different directions), so the residual's
+direction says which jet:
+- *stuck open:* a residual above 2 N·m (a stuck 5 N jet makes about 6.7) pointing within about 25° of one jet's
+  moment. The latch valve of its pod closes; both jets of the pod leave selection.
+- *failed closed:* the jet was asked for impulse and the residual takes at least 60 % of it back, in the opposite
+  direction. The jet leaves selection.
+
+A verdict needs two windows in a row (1 s). The rates are small (2°/s at most), so the gyroscopic term ω × Iω is
+negligible.
+
+![Jet signatures in moment space](docs/sketch_jet_signatures.png)
+
+*Each kick-stage jet's moment direction, its "signature" (unit length; J1–J8 as in 4.5, `jetB1`–`jetB8` in the
+software). They lie in two planes: J1–J4 turn in roll and pitch, J5–J8 in roll and yaw. Any two are at least 53°
+apart, so a 26° acceptance cone (aqua, around J1) names one jet without ambiguity. The orange residual, what the
+gyros saw minus what the jets were told to do, falls in J1's cone: J1 is stuck open.*
+
+**Method 2, stage 2 during its burn.** Here the gimbal makes most of the pitch and yaw moment. The flight software
+knows that moment only roughly, through the thrust, the lever arm and the gimbal's lag, so pitch and yaw residuals
+say little: method 1 there raises false alarms (9). Roll is clean: a single engine makes no roll moment. A roll
+residual alone can't name the jet, though. It only says "one of the jets that push this way is stuck open". In
+this layout there are four such jets, and each sits in a different pod. Real systems handle exactly this with a
+**latch-valve isolation search**:
+
+```
+roll residual > 2 N·m for 1 s ──► candidates: the 4 jets whose roll moment has the residual's sign (one per pod)
+       │
+       ▼
+close the first candidate's pod ──► skip one window (the valve change disturbs it) ──► residual still there?
+       ▲                                                                                │           │
+       │                                                                              yes          no
+       └──────────────────────── reopen it, close the next candidate's pod ◄───────────┘           │
+                                                                                                    ▼
+                                                    found: the pod stays closed (JET_OPEN, RCS_LATCH)
+                                                    all four tried and still there: RCS_NOTFOUND, all reopened
+```
+
+Each test takes about 1 s, so the worst case is four seconds. Meanwhile the attitude loop keeps flying on whatever
+jets are open.
+
+![Latch-valve isolation search](docs/chart_latch_search.png)
+
+*Jet A6 sticks open at T+300 s, in the stage-2 burn. Attitude control fights it at once: the roll moment it
+demands saturates near −11 N·m, the most the remaining jets can give against the stuck one. The roll rate still
+reaches 2.2°/s. After 0.7 s of persistent residual, the search closes pod 0 (A6's roll sign points to four jets,
+one per pod), then pod 1: the residual stays, so each is reopened. Closing pod 2 clears it. A6 is found 3.8 s after
+the fault, and the stage settles back in limit-cycle steps. The attitude error never exceeds 0.2°.*
+
+**What is not covered.**
+- *Set A failed closed in the burn:* roll keeps going on the other pairs (8.7).
+- *Set A in the 3 s staging gap:* too short to decide.
+- *Stage-1 roll:* still the ideal moment.
+- *A jet whose thrust is merely low or high:* it reads as a small residual, absorbed by the attitude loop.
+
+### 6.15 Running it
+
+    PYTHONPATH=.pylib python3 lv/fly.py --nav stellar --fault jetB1:open@1000       # kick-stage jet stuck open in the coast
+    PYTHONPATH=.pylib python3 lv/fly.py --nav stellar --fault jetA6:open@300        # stage-2 jet stuck open: the latch search
+    PYTHONPATH=.pylib python3 lv/fly.py --set rcs_ideal=1                           # the ideal moments of steps 1-6
+
+Jets are named `jetA1`…`jetA8` (stage 2) and `jetB1`…`jetB8` (kick stage), numbered as in the 4.5 table. Kinds:
+`open` (stuck open) and `closed` (failed closed). The report adds a jet line: impulse, pulses and propellant per set,
+then any jets out of selection and closed latches. New events:
+
+| Event | Meaning |
+|---|---|
+| `JET_OPEN` | Jet stuck open (unit: jet 0–15, A1 = 0, B1 = 8; value: residual, N·m) |
+| `JET_CLOSED` | Jet failed closed (value: residual, N·m) |
+| `RCS_LATCH` | Pod latch valve closed for good (unit: pod 0–7; value: the jet that caused it) |
+| `RCS_TEST` | Isolation search: pod closed to test it (value: roll residual, N·m) |
+| `RCS_NOTFOUND` | Isolation search: no candidate pod cleared the residual |
+
+The trajectory CSV's `rcs_*` columns now hold the moment attitude control asked for. New columns: `jets_on` (jets
+firing in the frame), `jet_ok` (jets available, bit j) and `jet_latch` (closed latches, bit = pod).
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `rcs_ideal` | 0 | 1: ideal moments throughout (steps 1–6) |
+| `jet_pos`, `jet_dir`, `jet_F` | 4.5 | Jet positions (structural frame), push directions (body), thrusts |
+| `jet_tmin` | 10 ms | Minimum on-time |
+| `rcs_wf` | 0.1 m | Weight of the net force in selection |
+| `fd_jet`, `fd_jet_win`, `fd_jet_persist`, `fd_jet_thr` | 1, 30 frames, 2, 2 N·m | Jet FDIR on; window; windows to a verdict; stuck-open threshold |
+
 ---
 
 ## 7. The simulation harness
@@ -1164,7 +1321,8 @@ File: `lv/fly.py` (with `lv/fsw.py` for the binding).
 3. applies the commands:
    - throttles;
    - gimbal angles through the actuator model;
-   - reaction-jet moments;
+   - reaction jets: on stage 1 the ideal moments; afterwards each jet's force for this plant step, from its
+     commanded on-time, its own thrust, its pod's latch valve and any injected fault (class `Jets`, 6.13);
    - discrete events, by zeroing point masses and tanks, or releasing the hold-down.
 
 **Binding.** The C structures are mirrored as ctypes structures. At load time their sizes are compared with
@@ -1186,7 +1344,7 @@ Python, stops the run instead of silently corrupting data.
 | `alpha_deg`, `beta_deg`, `theta_deg` | Angle of attack, sideslip, pitch attitude above the local horizontal |
 | `att_err_deg` | Angle between the nose and the commanded direction |
 | `gimbal_pitch_deg`, `gimbal_yaw_deg` | Actual gimbal angles of the burning stage-1 or stage-2 engine |
-| `rcs_roll_nm`, `rcs_pitch_nm`, `rcs_yaw_nm` | Reaction-jet moments |
+| `rcs_roll_nm`, `rcs_pitch_nm`, `rcs_yaw_nm` | Reaction-jet moment demanded by attitude control (the jets' pulses deliver it on average) |
 | `roll_rate_dps`, `mass_kg`, `thrust_kn`, `accel_g` | Roll rate, mass, total thrust, total specific force |
 | `tgo_s` | Time to go: PEG cutoff, kick ignition (during the coast), or burn end (during the kick burn) |
 | `vn_mps` | Out-of-plane inertial speed |
@@ -1399,6 +1557,42 @@ What the table teaches:
 - **IMU only, a soft fault costs nothing extra.** With three IMUs and no tracker, the 10°/h fault ends at
   97.416° against 97.414° without it. The inclination error itself is the IMU-only accuracy of step 5.
 
+### 8.7 Step 7: the jet campaign
+
+Stellar navigation, three IMUs, two trackers, FDIR on. Each run injects one jet fault (`--fault`). Orbits are read
+60 s after kick cutoff (later, J2 makes the osculating perigee swing by several km, the same in every run).
+
+| Case | Fault | Detected | Attitude transient | Jet propellant (A cold gas / B hydrazine) | Orbit |
+|---|---|---|---|---|---|
+| Nominal | — | No events | — | 0.091 / 0.030 kg | 499.2 × 501.5 km, 97.391° |
+| `b1_open` | jetB1 stuck open in the coast, T+1000 s | `JET_OPEN` B1, pod latch closed, after 0.9 s | 1.0°, roll rate 4°/s | 0.091 / 0.081 kg | same |
+| `b3_closed` | jetB3 failed closed in the coast, T+1000 s | `JET_CLOSED` B3 at T+3023 s, in the pre-burn slew | none until the slew | 0.091 / 0.036 kg | same |
+| `b5_open_circ` | jetB5 stuck open in the kick burn, T+3120 s | `JET_OPEN` B5, latch closed, after 0.8 s | 0.7°, roll rate 4°/s | 0.091 / 0.038 kg | same |
+| `a1_open` | jetA1 stuck open in the stage-2 burn, T+200 s | Search: first pod, after 2.1 s | 0.2°, roll rate 2.3°/s | 0.172 / 0.030 kg | same |
+| `a6_open` | jetA6 stuck open in the stage-2 burn, T+300 s | Search: third pod, after 3.8 s | 0.2°, roll rate 2.2°/s | 0.250 / 0.030 kg | same |
+| `a1_closed` | jetA1 failed closed in the stage-2 burn, T+200 s | Not detected (not covered, 6.14) | 0.1° | 0.086 / 0.030 kg | same |
+
+The nominal flight's navigation errors match step 6's (0.34 km and 0.45 m/s at kick ignition): integrating the
+accelerometers in jet frames costs nothing.
+
+What the table teaches:
+- **The jets cost little, and the design budget holds.** The whole flight uses 62 N·s from set A and 64 N·s from set
+  B, close to the 80 N·s estimated in 4.5 from the ideal moments. The kick set fires 1 100 pulses, nearly all of
+  them the coast's limit cycle.
+- **A stuck-open jet is loud and quick to find.** It makes several times the detection threshold, so the residual
+  names it within a second. The pod's healthy jet goes with it, and the stage flies on three pods. That costs
+  propellant: after B1's pod closed, the rest of the coast used 2.7 times as much, because every correction now
+  drags along side moments that other jets cancel.
+- **A failed-closed jet is quiet until it is needed.** For 2 000 s of coast the other jets did B3's job without
+  anyone noticing. The first real demand, the 9° slew before kick ignition, exposed it in 3 s. Real systems test
+  for this on purpose, with a short firing check of every jet before the phases that need them.
+- **The isolation search trades a few seconds for certainty.** Stage 2's roll residual could only say "one of
+  four". Testing pods one at a time found the jet in 1–4 s, while the attitude loop held the stage to 0.2°. Without
+  FDIR, the same stuck jet burns 10.5 kg of cold gas fighting itself until stage-2 cutoff: the harness has no tank
+  limit, but a real tank would be empty long before.
+- **Some faults are accepted, on purpose.** A stage-2 jet that fails closed costs roll authority the other pairs
+  have in plenty: undetected, and harmless.
+
 ## 9. Things that went wrong along the way (and what they teach)
 
 - **The rocket exploded off the pad.** It reached 950 m and 120 kPa two seconds after release, which is impossible.
@@ -1459,6 +1653,16 @@ What the table teaches:
   - **One build-script slip.** A `git checkout` used to undo a temporary debug change also reverted the new source
     files out of `build.sh`. The library then failed to load (`undefined symbol`). The size check between C and
     Python structures catches layout mistakes, not missing files.
+- **Step 7 (reaction jets)**
+  - **A false alarm that looked like success.** The first stuck-open stage-2 run ended well, with the right pod
+    closed. The event log showed why: the isolation happened at T+186 s, 14 s *before* the fault. A one-line hold-off
+    after staging (`fdir = fdir && …`) had turned "method 2" into "method 1", and method 1 took the gimbal's
+    moment, which it doesn't model, for a stuck jet. The false alarm happened to close the pod that later failed.
+    Lessons: check FDIR outcomes against the event *times*, not just the end state; and a residual is only as good
+    as the model of everything else that makes a moment.
+  - **Osculating orbits drift.** The first jet runs ended 9 km lower in perigee than step 6. They were read 300 s
+    after cutoff instead of 60 s, and J2 swings the osculating perigee by several km within an orbit. Compare orbits
+    at the same time, or use mean elements.
 
 ---
 
@@ -1467,8 +1671,8 @@ What the table teaches:
 | Area | Status | Next |
 |---|---|---|
 | Navigation | Done (step 5): IMU and star tracker as units, sensor processing, stellar-inertial Kalman filter, coast mode | GNSS receiver (position and velocity: fixes the orbit's energy); IMU lever arm and vibration; tracker blinding studies across launch times (`--utc`) |
-| Reaction jets | Ideal moments, ±50 N·m per axis (the jet layout of 4.5 is a design, not modelled) | Individual jets at their places (4.5): pulse-width modulation, minimum impulse bit, limit cycle, propellant use, jet failures (stuck open, failed closed) and their FDIR |
-| Avionics architecture | Done (step 6): three IMUs, two trackers, fault injection, FDIR with event log | Arbitration of two disagreeing IMUs by the trackers (isolate, not only degrade); skewed-axis IMU sets; faults in the flight computer and the data bus; a data-bus model with timing and message loss; FDIR for the actuators (engine gimbals, jets) |
+| Reaction jets | Done (step 7): 16 jets at their places, selection, pulse modulation, latch valves, jet FDIR with the isolation search | Valve dynamics (rise and tail-off, impulse-bit spread); tanks that run dry and pressure that falls (blow-down); plume impingement; pre-phase jet firing checks; the stage-2 failed-closed case; jet-select tables for comparison |
+| Avionics architecture | Done (step 6): three IMUs, two trackers, fault injection, FDIR with event log | Arbitration of two disagreeing IMUs by the trackers (isolate, not only degrade); skewed-axis IMU sets; faults in the flight computer and the data bus; a data-bus model with timing and message loss; FDIR for the engine gimbals |
 | Throttling | Done (step 4): 4.5 g cap, 30 kPa max-q limiter | Throttle response lag and dispersion; deep-throttle limit from real data |
 | Robustness | Done (step 4): propellant guard, graceful under-performance | Choose what to sacrifice when short (e.g. keep perigee, give up apogee), abort modes |
 | Transients | Done (step 4): blend gives < 1° at stage-2 start | Predict the state at stage-1 burnout for the blend (removes the ±6° swing) |

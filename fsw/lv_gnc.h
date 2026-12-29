@@ -28,6 +28,7 @@
 #define LV_GNC_H
 
 #include "lv_fdir.h"   /* LV_N_IMU, LV_N_ST, LvEvent */
+#include "lv_rcs.h"    /* LV_N_JET */
 
 enum { LV_PAD = 0, LV_VERTICAL, LV_KICK, LV_GRAVITY_TURN, LV_STAGING, LV_PEG, LV_SEP2, LV_COAST, LV_CIRC, LV_ORBIT };
 
@@ -83,6 +84,11 @@ typedef struct {
 	int imu_used;            /* IMUs blended this frame */
 	int n_ev;                /* events so far; the last LV_EV_N are in ev[n % LV_EV_N] */
 	LvEvent ev[LV_EV_N];
+	/* reaction jets (step 7) */
+	double rcs_dem[3];       /* moment demanded by attitude control [N m]; rcs[] is what goes to the ideal actuator */
+	double jet_on[LV_N_JET]; /* on-time of each jet in this frame [s] */
+	int jet_ok;              /* jets available for selection, bit j */
+	int jet_latch;           /* latch valves commanded closed, bit = pod */
 } LvCommands;
 
 typedef struct {
@@ -143,6 +149,14 @@ typedef struct {
 	double fd_rate_max, fd_acc_max, st_age_max;
 	double st_xgate, st_hold;    /* tracker-to-tracker agreement [rad]; longest wait for a second opinion [s] */
 	int nav_coast;           /* ignore the accelerometers in the unpowered coast (COAST, ORBIT) */
+	/* reaction jets (lv_rcs.h) */
+	int rcs_ideal;           /* 1: ideal moments throughout (steps 1-6); 0: individual jets after stage 1 */
+	double jet_pos[LV_N_JET][3];     /* structural frame [m] (mission data) */
+	double jet_dir[LV_N_JET][3];     /* push direction, body axes */
+	double jet_F[LV_N_JET];          /* nominal thrust [N] */
+	double jet_tmin, rcs_wf;         /* minimum on-time [s]; net-force weight in selection [m] */
+	int fd_jet, fd_jet_win, fd_jet_persist;
+	double fd_jet_thr;               /* stuck-open threshold [N m] */
 } LvParams;
 
 int LV_ParamsSize(void);
