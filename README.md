@@ -4787,8 +4787,10 @@ JSBSim says while its parts come and go.
 ### 20.2 Places
 
 **The pad is real.** Launch Complex 1 at Mahia, New Zealand (fly.py's `PAD`): the log's latitude and longitude are
-used as they are. `--pad-dh` raises the launch if FlightGear's terrain at the pad differs from the 30 m the
-simulation assumes.
+used as they are. FlightGear's ground at the pad is at 85.2 m (read over its web interface with the rocket parked
+there), against the 30 m the simulation assumes, so the replay raises the launch by 55.2 m (`--pad-dh`, the
+default): the rocket's base stands on FlightGear's ground. The launch looks good up to stage-2 separation at 422 s
+(190 km), with the plumes, the staging and the fairing jettison where they happen in the simulation.
 
 **The runway is moved onto a real one.** launchsim's runway (land.py) is a generic 2.5 km strip at 31.0° S,
 136.8° E, heading 000°, at sea level: a sensible spot for a return site, in the South Australian desert, but in

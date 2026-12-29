@@ -157,7 +157,9 @@ def main():
 	ap.add_argument("--warp", type=float, default=20.0, help="extra speed-up above --warp-km")
 	ap.add_argument("--warp-km", type=float, default=130.0)
 	ap.add_argument("--hold", type=float, default=8.0, help="hold the first frame this long [s] (FlightGear loads scenery)")
-	ap.add_argument("--pad-dh", type=float, default=0.0, help="raise the launch log by this much [m], to sit on FlightGear's pad")
+	ap.add_argument("--pad-dh", type=float, default=55.2,
+	                help="raise the launch log by this much [m] to stand on FlightGear's pad (default: FlightGear's ground at Mahia "
+	                     "LC-1, 85.2 m as measured over its web interface, less the simulation's 30 m)")
 	ap.add_argument("--rate", type=float, default=30.0, help="most packets per second of wall time")
 	ap.add_argument("--loop", action="store_true")
 	a = ap.parse_args()
