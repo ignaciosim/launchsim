@@ -1,0 +1,32 @@
+:name: launchsim spaceplane PIL
+:description: cFS (cFE + spaceplane apps; README chapter 19; from the autoland project's leon3.resc) on RTEMS 5, on an emulated LEON3 with GRETH Ethernet
+
+using sysbus
+mach create "leon3"
+machine LoadPlatformDescription @platforms/boards/leon3.repl
+
+# console (APBUART) to a file; the run script follows it
+sysbus.uart CreateFileBackend $uartlog true
+
+# Ethernet: the GRETH controller on a virtual switch, bridged to a TAP on the host side
+emulation CreateSwitch "switch"
+connector Connect sysbus.eth switch
+emulation CreateTap $tap "tap"
+connector Connect host.tap switch
+
+macro reset
+"""
+    # PROM contents: the /cf file system image (startup script, tables) at 0x00100000
+    sysbus LoadBinary $cfimage 0x00100000
+    # the flight software image, in RAM at 0x40000000
+    sysbus LoadELF $image
+    # --- what the boot PROM would do before jumping to RAM ---
+    cpu SetRegister 14 0x5FFFFF00         # %sp: top of RAM. RTEMS sizes its heap from it
+    cpu SetRegister 30 0x5FFFFF00         # %fp
+    sysbus WriteDoubleWord 0x80000304 49  # GPTIMER prescaler reload: 50 MHz -> 1 MHz
+    sysbus WriteDoubleWord 0x80000300 49
+    sysbus WriteDoubleWord 0x8000010C 26  # APBUART scaler
+    sysbus WriteDoubleWord 0x80000108 3   # APBUART transmitter + receiver enabled
+"""
+runMacro $reset
+start

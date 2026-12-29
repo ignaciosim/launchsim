@@ -27,13 +27,43 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE_DIR = os.path.join(ROOT, "build", "cfs", "exe", "cpu1")
 MAGIC, SENS, CMDS, PARAMS, ACK, RESET = 0x53505731, 1, 2, 3, 4, 5
 PORT_FSW, PORT_BRIDGE = 50200, 50201
-HDR = struct.Struct("<IIII")          # magic, type, seq, len (native little-endian on x86)
-ACKS = struct.Struct("<iI")           # status, size
+
+
+def _swapped(cls):
+	"""the same structure layout in big-endian byte order (the LEON3's)"""
+	return type(cls.__name__ + "BE", (ctypes.BigEndianStructure,), {"_fields_": cls._fields_})
+
+
+def _copy(dst, src):
+	"""copy a ctypes structure field by field into one of the other byte order (arrays element by element)"""
+	def cp(d, s_):
+		if isinstance(s_, ctypes.Array):
+			for i in range(len(s_)):
+				if isinstance(s_[i], ctypes.Array):
+					cp(d[i], s_[i])
+				else:
+					d[i] = s_[i]
+			return None
+		return s_
+	for name, _ in src._fields_:
+		v = getattr(src, name)
+		if isinstance(v, ctypes.Array):
+			cp(getattr(dst, name), v)
+		else:
+			setattr(dst, name, v)
+	return dst
 
 
 class CfsEntrySoftware(EntrySoftware):
-	def __init__(self, host="127.0.0.1", start=True, log=os.path.join(ROOT, "build", "cfs", "run.log"), timeout=10.0):
+	def __init__(self, host="127.0.0.1", start=True, log=os.path.join(ROOT, "build", "cfs", "run.log"), timeout=10.0, big_endian=False):
+		"""host, start: where the flight software is, and whether to start the cFS executive here (SIL); for PIL the
+		LEON3 at 10.0.2.2 is already booted (cfs/pil/run_pil.sh) and big-endian"""
 		super().__init__()
+		self.be = big_endian
+		o = ">" if big_endian else "<"
+		self.HDR, self.ACKS = struct.Struct(o + "IIII"), struct.Struct(o + "iI")
+		if big_endian:
+			self.SensBE, self.CmdsBE, self.ParamsBE = _swapped(type(self.s)), _swapped(EntryCommands), _swapped(EntryParams)
 		self.addr, self.seq, self.proc, self.sent_p = (host, PORT_FSW), 0, None, None
 		self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 		self.sock.bind(("0.0.0.0", PORT_BRIDGE))
@@ -54,21 +84,21 @@ class CfsEntrySoftware(EntrySoftware):
 
 	def _xfer(self, typ, payload, want):
 		self.seq += 1
-		self.sock.sendto(HDR.pack(MAGIC, typ, self.seq, len(payload)) + payload, self.addr)
+		self.sock.sendto(self.HDR.pack(MAGIC, typ, self.seq, len(payload)) + payload, self.addr)
 		while True:
 			try:
 				data, _ = self.sock.recvfrom(8192)
 			except socket.timeout:
 				raise SystemExit("no reply from the flight software (type %d, seq %d)" % (typ, self.seq))
-			magic, rtyp, seq, n = HDR.unpack_from(data)
+			magic, rtyp, seq, n = self.HDR.unpack_from(data)
 			if magic == MAGIC and seq == self.seq:
 				if rtyp != want and rtyp == ACK:
-					st, size = ACKS.unpack_from(data, HDR.size)
+					st, size = self.ACKS.unpack_from(data, self.HDR.size)
 					raise SystemExit("flight software refused packet type %d (status %d, it expects %d bytes)" % (typ, st, size))
-				return data[HDR.size:HDR.size + n]
+				return data[self.HDR.size:self.HDR.size + n]
 
 	def _ack(self, payload, what):
-		st, size = ACKS.unpack_from(payload)
+		st, size = self.ACKS.unpack_from(payload)
 		if st != 0:
 			raise SystemExit("flight software: %s failed, status 0x%08x (see %s)" % (what, st & 0xFFFFFFFF, getattr(self, "log", "")))
 		return size
@@ -77,13 +107,18 @@ class CfsEntrySoftware(EntrySoftware):
 		t0 = time.perf_counter()
 		pb = bytes(self.p)
 		if pb != self.sent_p:                         # a parameter changed: upload the table image
-			size = self._ack(self._xfer(PARAMS, pb, ACK), "parameter load")
+			img = bytes(_copy(self.ParamsBE(), self.p)) if self.be else pb
+			size = self._ack(self._xfer(PARAMS, img, ACK), "parameter load")
 			if size != ctypes.sizeof(EntryParams):
 				raise SystemExit("SeParams: flight software %d bytes, here %d" % (size, ctypes.sizeof(EntryParams)))
 			self.sent_p = pb
 			self.loads += 1
-		r = self._xfer(SENS, bytes(self.s), CMDS)
-		ctypes.memmove(ctypes.byref(self.c), r, ctypes.sizeof(EntryCommands))
+		if self.be:
+			r = self._xfer(SENS, bytes(_copy(self.SensBE(), self.s)), CMDS)
+			_copy(self.c, self.CmdsBE.from_buffer_copy(r))
+		else:
+			r = self._xfer(SENS, bytes(self.s), CMDS)
+			ctypes.memmove(ctypes.byref(self.c), r, ctypes.sizeof(EntryCommands))
 		self.cycles += 1
 		self.wall += time.perf_counter() - t0
 		return self.c

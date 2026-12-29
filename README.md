@@ -31,7 +31,7 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 12 | Spaceplane TAEM: from Mach 2.5, 29 km, ~100 km out to the outer glideslope; heading-alignment circle with energy-based side choice, S-turns, maximum-L/D glide, reference profile as ground-computed I-loads, α command from Mach-dependent on-board tables, speedbrake as supersonic pitch trim, yaw-priority allocation, wind-corrected range to go (chapter 15) | Thirteen cases (±35/25 km of range, other bearings, 15 m/s winds, ±2 km, Mach 2.2–2.8) all reach the glideslope within 40 m of the centreline and 101 m of its height at 106–113 m/s, then land (sink 0.8–1.3 m/s) |
 | 13 | Spaceplane hypersonic entry: from the deorbit burn's entry interface (120 km, 7.9 km/s inertial, ~12,000 km out) to Mach 2.5; C99 flight software (`fsw/sp_ent.c`) with Shuttle-style drag-tracking guidance (heating, load and dynamic-pressure limits in the reference, range factor, range-solved transition, bank reversals), bank/α/sideslip control with jets handing over to the surfaces by dynamic pressure; the ground plans the entry interface with the flight software's own predictor; then TAEM and the landing in the same run (chapter 16) | Twenty cases (approach directions, burns 105–130 m/s, ±200 km, ±1° heading, ±15 % density, ±10 % forces, pitching-moment errors) all reach the TAEM interface 5–9 km past the nominal point at Mach 2.5 and then land; nose 109–158 W/cm², under 1.6 g; 0.16 kg of jet propellant nominally, 0.75 kg with a pitching-moment error |
 | 14 | The whole return from orbit: the ground plans the deorbit from the launch's final orbit (passes, ignition time solved with the flight software's own range prediction); the flight software slews to the burn attitude, fires the orbital engine until the accelerometers have measured the Δv, updates its mass, slews to the entry attitude; then entry, TAEM and landing in the same 6-DOF run (chapter 17) | Eleven returns (the first five passes, 1 to 23 h after the launch, heading errors −16° to +9°; orbit errors of 2 km and 0.5 m/s; ±15 % density) all land; the entry interface within −46 to +81 km of the plan; 74 minutes from the burn to the stop; jets 0.17 kg, orbital engine 7.1 kg. **And the whole chain in one simulation: liftoff, orbit, burn, entry, TAEM, landing; stopped 3 h 05 min after liftoff, 1035 m past the threshold.** With the deorbit planned on board (1 ms, no ground plan) the eleven cases also land, the entry interface within 20 km of the vehicle's own prediction on the first four passes |
-| 15 | The spaceplane's deorbit and entry flight software as cFS applications (NASA core Flight System v7.0.1): an I/O application in lock-step with the simulator over UDP, the flight software with its parameters as a validated cFE table, mode changes as events (chapter 18) | The return flown under cFS is byte-identical to the in-process run (292 483 cycles), once both are compiled at the same optimisation level |
+| 15 | The spaceplane's deorbit and entry flight software as cFS applications (NASA core Flight System v7.0.1): an I/O application in lock-step with the simulator over UDP, the flight software with its parameters as a validated cFE table, mode changes as events (chapter 18) | The return flown under cFS is byte-identical to the in-process run (292 483 cycles), once both are compiled at the same optimisation level. **And on an emulated LEON3 under RTEMS 5 (chapter 19):** the same return lands identically to the printed digit (stop 1034 m, sink 1.16 against 1.15 m/s); the runs part from last-bit differences in the maths library, 0.4 km apart at the TAEM interface |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
@@ -100,6 +100,7 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [One flight from liftoff to the stop (17.5)](#175-one-flight-from-liftoff-to-the-stop)
     - [Planning on board (17.6)](#176-planning-on-board-the-vehicle-finds-its-own-way-home)
 18. [The flight software as a flight program: cFS (step 15)](#18-the-flight-software-as-a-flight-program-cfs-step-15)
+19. [Processor in the loop: the flight software on an emulated LEON3 (step 15)](#19-processor-in-the-loop-the-flight-software-on-an-emulated-leon3-step-15)
 
 ---
 
@@ -203,6 +204,8 @@ and it stops with an error if the library's data structures no longer match the 
 | `build_cfs.sh` | Fetches cFS v7.0.1 (into `cfs/bundle`, not in the repository) and cmake, builds the spaceplane's cFS executive (chapter 18) |
 | `cfs/sp_defs/` | The cFS mission configuration: targets, startup script, OSAL and PSP options |
 | `cfs/apps/sp_io/`, `cfs/apps/sp_gnc/` | The cFS applications: the I/O card (with the wire ICD `sp_icd.h` and the bus messages `sp_msgs.h`) and the deorbit and entry flight software |
+| `build_pil.sh`, `cfs/pil/`, `cfs/psp/net_leon3_rtems/` | The LEON3 build (RCC, RTEMS 5), the Renode machine script and the run script (private network namespace, no root), the network module (chapter 19) |
+| `lv/pil_compare.py` | The LEON3 run against the in-process run: the divergence figure (19.4) |
 | `lv/spcfs.py` | The simulator's side of the cFS link: a drop-in replacement for the in-process flight software (`--cfs`) |
 | `lv/sp_chain_plot.py` | The figure of the whole chain from liftoff to the stop (17.5) |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
@@ -4477,7 +4480,7 @@ last bits. On the LEON3 (chapter 19) the compiler and the maths library both cha
 PYTHONPATH=.pylib python3 lv/sp_mission.py --cfs        # the return with the flight software under cFS (about 2 min)
 ```
 
-`--cfs` starts the executive itself and stops it at the end; its console, with the events, goes to
+`--cfs` starts the executive itself and stops it at the end (`--pil` instead talks to the LEON3 of chapter 19); its console, with the events, goes to
 `build/cfs/run.log`.
 
 ### 18.5 What is next
@@ -4489,6 +4492,135 @@ PYTHONPATH=.pylib python3 lv/sp_mission.py --cfs        # the return with the fl
   bus: the on-board planning of 17.6 without the ground in the loop.
 - **The scheduler.** In lock-step the simulator's packets set the pace. A real flight computer runs from its own
   clock (SCH, a 60 Hz major frame) and reads its sensors through drivers; with the LEON3, timing starts to matter.
-- **Processor in the loop** (chapter 19): the same applications cross-compiled for a LEON3 with RTEMS 5 (Gaisler's
-  RCC toolchain) in the Renode emulator. The byte order changes (big-endian), the compiler and the maths library
-  change, and the number of instructions per cycle can be measured.
+- **Processor in the loop:** done in chapter 19.
+
+---
+
+## 19. Processor in the loop: the flight software on an emulated LEON3 (step 15)
+
+Chapter 18 ran the flight software as cFS applications on the development machine. This chapter runs the **same
+sources** on the kind of processor a European spacecraft would fly: a **LEON3** (SPARC V8, big-endian), under the
+**RTEMS 5** real-time operating system, in an emulator. Nothing in the flight software changes. What changes is
+everything around it: the processor, its byte order, the compiler and its maths library, the operating system, the
+boot sequence, the network driver.
+
+The recipe is the autoland project's (its README, chapter 11), which did this for the same cFS version; launchsim
+reuses its configuration files, adapted and credited in each file.
+
+### 19.1 The pieces
+
+| Piece | What | Here |
+|---|---|---|
+| Processor | LEON3: SPARC V8 from Gaisler (GRLIB VHDL), the basis of radiation-tolerant parts such as the GR712RC. Big-endian; its peripherals (UART, timers, interrupt controller, GRETH Ethernet) sit on an AMBA bus with a plug-and-play area | emulated |
+| Operating system | RTEMS 5: open source, used on many missions; cFS's OSAL and PSP already support it | `leon3_bsp_rtems_cfg.h`: tasks, queues, semaphores, the GRLIB drivers |
+| Toolchain | Gaisler's RCC 1.3.3: GCC 10.5 cross compiler with RTEMS 5.3 and the LEON drivers pre-built | `~/vp/rcc-1.3.3-gcc`, `toolchain-leon3-rtems5.cmake` |
+| Emulator | Renode 1.17.1 (Antmicro): a LEON3 board with GRETH Ethernet, described in text files, with virtual time (the emulated clock advances with the executed instructions). It executes every instruction exactly but does not model pipeline cycles or caches. (QEMU also emulates a LEON3, but without Ethernet.) | `~/vp/renode`, `cfs/pil/leon3.resc` |
+| Network | the emulated GRETH on a virtual switch, bridged to a TAP device on the host, inside a private user and network namespace, so no root is needed. LEON3 10.0.2.2, simulator 10.0.2.1 | `cfs/pil/run_pil.sh`, `cfs/psp/net_leon3_rtems` |
+
+What the build does differently from chapter 18 (`build_pil.sh`, mission configuration `sp_pil` in
+`cfs/sp_defs/targets.cmake`):
+
+- **One static image.** RTEMS has no dynamic loader here, so RTEMS, cFE and the five applications are linked into one
+  executable: 904 KB of code, of which the spaceplane's applications are 15 KB (`SE_Step` alone 9 KB). The
+  applications need a static symbol table under the names the startup script uses.
+- **`/cf` in PROM.** The startup script and tables are a tar image that Renode loads into the PROM area, separately
+  from the code, as a real board keeps its configuration separate from its program.
+- **A PSP module brings up the network** (the RTEMS BSD stack on the GRETH controller) before cFE starts, so SP_IO
+  finds a working socket as it does on Linux. SP_IO itself is unchanged: it replies to whoever sent the packet.
+- **Boot PROM duties** are done by the Renode script: the stack pointer at the top of RAM (RTEMS sizes its heap from
+  it), the timer prescaler, the UART.
+
+The boot, on the emulated UART:
+
+```
+rtems-5.0.0 (SPARC/w/FPU-detect/leon3)
+Populating Root file system from TAR file.
+CFE_PSP: Host CPU Endian=BIG
+CFE_PSP: LEON3 network: GRETH, 10.0.2.2/24, gateway 10.0.2.1
+greth: driver attached
+SP_GNC 1: SP_GNC initialized: deorbit and entry flight software; waiting for the parameter table (2040 bytes)
+SP_IO 1: SP_IO initialized: UDP 50200 (ICD v1; SeSensors 128, SeCommands 384, SeParams 2040 bytes)
+CFE_ES_Main: CFE_ES_Main entering OPERATIONAL state
+```
+
+The structure sizes the LEON3 reports are the same as on x86-64 (128, 384 and 2040 bytes): with doubles aligned to
+8 bytes on both, the layouts are identical, and only the byte order differs.
+
+### 19.2 Byte order: the ground adapts
+
+The wire carries the flight computer's own structures (18.2). For the LEON3 the simulator's side (`lv/spcfs.py`)
+builds the same ctypes layouts as big-endian structures (`ctypes.BigEndianStructure` with the same field list) and
+copies field by field; the header becomes big-endian too. Nothing changes on board. A round trip through the
+big-endian image returns the parameter table byte for byte. autoland took the other route, a little-endian wire
+with byte-by-byte conversion on board, and its first PIL flight found a byte-order bug there (its 11.4). Either way,
+one side has to know the other's byte order; here it is the ground, which already has the structure definitions.
+
+### 19.3 The flight
+
+```bash
+cfs/pil/run_pil.sh python3 lv/sp_mission.py --pil
+```
+
+The nominal return of 17.1, from 15 minutes before the burn to the stop, flown by cFS on the emulated LEON3 in
+lock-step with JSBSim: 292 483 cycles, about 1.3 ms of wall time each (the emulator, the virtual network and the
+simulator together), so 6 minutes of exchanges for 81 minutes of flight software.
+
+| | x86, in-process (MIL) | x86, cFS (SIL) | LEON3, cFS (PIL) |
+|---|---|---|---|
+| Burn | 115.0 m/s, 1.51° | identical (bit for bit) | 115.0 m/s, 1.51° |
+| Entry interface | T+2755 s, 35.23°, 44.90°, 11 981 km to go | identical | T+2755 s, 35.23°, 44.90°, 11 981 km |
+| Peak heating, load, jets | 130 W/cm², 1.55 g, 372 N·s | identical | 130 W/cm², 1.54 g, 369 N·s |
+| Bank reversals | T+4221, 4505, 4702 s | identical | T+4220, 4503, 4700 s |
+| TAEM interface | range left −7.5 km, heading error −11° | identical | −7.1 km, −13° |
+| Touchdown | 164 m past the threshold, 1.15 m/s | identical | 164 m, 1.16 m/s |
+| Stop | 1034 m | identical | 1034 m |
+
+### 19.4 Why the LEON3 run is not bit-identical, and why that is fine
+
+![MIL against PIL](docs/pil_divergence.png)
+
+*The position difference between the LEON3 run and the x86 run, and when each kind of output first differs.*
+
+On x86, SIL was bit-identical to MIL once both were compiled alike (18.3). On the LEON3 the compiler and, above all,
+the maths library are different (RTEMS's newlib against Linux's glibc): `sin`, `cos`, `atan2`, `exp` and `pow` may
+round their last bit differently. From there, the story of the run:
+
+1. **From the first cycle** the navigation-derived angle of attack differs in its last bit (trigonometry).
+2. **9 s:** the moment demand to the jets differs in the 16th digit. **101 s:** one jet pulse is a little longer or
+   shorter: the jets are on-off actuators with a minimum impulse, so a last-bit difference in the demand eventually
+   tips a threshold.
+3. **964 s:** the trajectory itself parts, during the burn, by 10⁻⁹ m.
+4. **1655 s:** the jets fire in a different pattern; the difference grows to 10⁻⁵ m.
+5. **The first pull-up (about 47 min)** amplifies it a thousandfold, and the drag-tracking glide grows it to kilometres
+   (an entry is sensitive to its initial conditions: that is why it needs closed-loop guidance).
+   **3045 s:** the bank command differs. **4220 s:** the bank reversals come 1 to 2 s earlier.
+6. **The guidance absorbs it:** the TAEM interface is 0.4 km from the x86 run's, and the landing is the same.
+
+This is the normal result of a processor-in-the-loop test, and what it is for: the flight software does the same
+thing on the flight processor, within the differences that its arithmetic allows, and the closed loop does not care.
+The test of "the same" is then a tolerance on the outcome, not bit equality. (autoland saw differences of 10⁻¹² in
+an approach of 6.5 minutes; this flight is 81 minutes long, through an entry and with on-off jets, so the same
+last-bit differences have far more time and far more thresholds to grow through.)
+
+### 19.5 Running it
+
+```bash
+./build_cfs.sh                                    # once: cFS and cmake (chapter 18)
+./build_pil.sh                                    # cross-compile for the LEON3 (needs RCC in ~/vp/rcc-1.3.3-gcc, or RCC_DIR)
+cfs/pil/run_pil.sh                                # boot the LEON3 alone (console: build/pil/uart.log; Ctrl-C to stop)
+cfs/pil/run_pil.sh python3 lv/sp_mission.py --pil --out results/cfs_pil    # fly the return on it (about 8 min)
+python3 lv/pil_compare.py                         # the comparison with an in-process run (results/cfs_ref)
+```
+
+`run_pil.sh` creates the TAP device inside a private user and network namespace (`unshare -rn`), boots Renode with
+the image, waits for SP_IO, runs the command in the same namespace, and stops the emulator.
+
+### 19.6 What is next
+
+- **The execution budget.** How many instructions does one cycle take on the LEON3, and how much of a 60 Hz frame
+  (16.7 ms) is that? Renode can count instructions per task (autoland's 11.7 measured 2.7 % of its 50 Hz frame).
+  The planner (17.6) is the interesting one: about a million floating-point operations, a background task.
+- **TAEM and landing into SP_GNC**, and the planner as SP_PLAN (18.5): then the whole return, from the burn to the
+  stop, runs on the LEON3.
+- **A real scheduler.** In lock-step the simulator sets the pace; a flight computer runs from its own clock, and on
+  a LEON3 the frame budget is real.
