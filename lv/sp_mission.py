@@ -213,9 +213,13 @@ def handover_ic(g, t, od_dr=0.0, od_dv=0.0):
 # ---------------------------------------------------------------------------------------------- the mission
 def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dpsi_max=10.0, pass_no=None, lead=900.0,
         rho_k=1.0, k_cx=1.0, k_cz=1.0, dcm=0.0, quiet=False, fsw_set=None, entry_only=False, t_max=8000.0, od_dr=0.0, od_dv=0.0,
-        onboard=False):
+        onboard=False, cfs=False):
 	rw = land.Runway()
-	efs = EntrySoftware()
+	if cfs:                                          # the flight software runs under cFS, in its own process (chapter 18)
+		import spcfs
+		efs = spcfs.CfsEntrySoftware()
+	else:
+		efs = EntrySoftware()
 	g = Ground(orbit_file, dv, efs)
 	efs.load_vehicle(sp, g.mass, rw.rw)
 	if fsw_set:
@@ -287,6 +291,12 @@ def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dps
 		json.dump({"plan": res["plan"], "onboard": ob, "t_ho": t_ho, "ei_actual": res.get("ei_actual"), "burn": res["burn"], "jets": res["jets"]}, open(os.path.join(out, "plan.json"), "w"), indent=1)
 	if "DONE" in res["events"] and not entry_only:
 		sp_entry.land_after(f, efs, res, 1200.0, quiet, rw, None, out)
+	if cfs:
+		res["cfs"] = {"cycles": efs.cycles, "loads": efs.loads, "wall_s": efs.wall}
+		efs.close()
+		if not quiet:
+			print("cFS: %d cycles, %d parameter loads, %.1f s in the exchanges (%.0f us per cycle)" % (
+				efs.cycles, efs.loads, efs.wall, 1e6 * efs.wall / max(efs.cycles, 1)))
 	if not quiet:
 		report(res)
 	return res, A
@@ -315,6 +325,7 @@ def main():
 	ap.add_argument("--dpsi-max", type=float, default=10.0)
 	ap.add_argument("--pass", dest="pass_no", type=int, default=None)
 	ap.add_argument("--lead", type=float, default=900.0, help="start the 6-DOF simulation this long before ignition [s]")
+	ap.add_argument("--cfs", action="store_true", help="the deorbit and entry flight software runs under cFS (./build_cfs.sh), not in this process")
 	ap.add_argument("--onboard", action="store_true", help="the flight software plans the deorbit itself (the ground's plan is printed for comparison)")
 	ap.add_argument("--from-launch", action="store_true", help="start the 6-DOF simulation where the launch ended (fly the whole orbit phase)")
 	ap.add_argument("--rho", type=float, default=1.0)
@@ -330,7 +341,7 @@ def main():
 		subprocess.run([sys.executable, os.path.join(HERE, "fly.py"), "--alt", "400", "--incl", "45", "--out",
 		                os.path.dirname(a.orbit)], check=True)
 	r, _ = run(a.out, a.orbit, a.dv, a.days, a.dpsi_max, a.pass_no, None if a.from_launch else a.lead, a.rho, a.kcx, a.kcz, a.dcm,
-	           entry_only=a.entry_only, od_dr=a.od_dr, od_dv=a.od_dv, onboard=a.onboard)
+	           entry_only=a.entry_only, od_dr=a.od_dr, od_dv=a.od_dv, onboard=a.onboard, cfs=a.cfs)
 	timeline(r, os.path.join(os.path.dirname(a.orbit), "summary.txt"))
 
 

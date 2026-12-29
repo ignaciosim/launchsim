@@ -131,8 +131,7 @@ typedef struct {
 	double ei_lat, ei_lon, ei_v, ei_gam, ei_range, ei_dpsi;   /* entry interface: [rad], [m/s], [rad], [m], [rad] */
 	double glide_v, glide_range, glide_predict;    /* where the glide starts: speed, range to go, predicted range */
 	double t_pass[SE_N_PASS], pass_km[SE_N_PASS], pass_dpsi[SE_N_PASS], pass_tig[SE_N_PASS];   /* [s from planning], [km], [rad], [s] */
-	double ck[SE_N_CK][6];                         /* inertial state checkpoints (working memory) */
-} SePlan;
+} SePlan;                                          /* (the propagation checkpoints are static working memory in sp_deorbit.c) */
 
 void SD_Defaults(SdParams *d);
 int SE_PlanDeorbit(const SeParams *p, const SdParams *d, const SeSensors *in, double mass, SePlan *pl);

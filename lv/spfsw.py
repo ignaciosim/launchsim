@@ -228,7 +228,7 @@ class DeorbitPlan(ctypes.Structure):
 	_fields_ = [(n, I) for n in ("ok", "pass_no", "n_pass", "n_ck", "n_eval")] + \
 	           [(n, D) for n in ("t_plan", "t_ig", "t_bo", "t_ei", "t_glide", "mass_bo", "ei_lat", "ei_lon", "ei_v", "ei_gam", "ei_range", "ei_dpsi",
 	                             "glide_v", "glide_range", "glide_predict")] + \
-	           [(n, D * SE_N_PASS) for n in ("t_pass", "pass_km", "pass_dpsi", "pass_tig")] + [("ck", D * 6 * SE_N_CK)]
+	           [(n, D * SE_N_PASS) for n in ("t_pass", "pass_km", "pass_dpsi", "pass_tig")]
 
 
 class EntrySoftware:

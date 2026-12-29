@@ -3,3 +3,5 @@ results/
 __pycache__/
 build/
 aircraft/spaceplane/hypersonic.npz
+.tools/
+cfs/bundle/

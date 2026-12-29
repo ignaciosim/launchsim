@@ -31,6 +31,7 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 12 | Spaceplane TAEM: from Mach 2.5, 29 km, ~100 km out to the outer glideslope; heading-alignment circle with energy-based side choice, S-turns, maximum-L/D glide, reference profile as ground-computed I-loads, α command from Mach-dependent on-board tables, speedbrake as supersonic pitch trim, yaw-priority allocation, wind-corrected range to go (chapter 15) | Thirteen cases (±35/25 km of range, other bearings, 15 m/s winds, ±2 km, Mach 2.2–2.8) all reach the glideslope within 40 m of the centreline and 101 m of its height at 106–113 m/s, then land (sink 0.8–1.3 m/s) |
 | 13 | Spaceplane hypersonic entry: from the deorbit burn's entry interface (120 km, 7.9 km/s inertial, ~12,000 km out) to Mach 2.5; C99 flight software (`fsw/sp_ent.c`) with Shuttle-style drag-tracking guidance (heating, load and dynamic-pressure limits in the reference, range factor, range-solved transition, bank reversals), bank/α/sideslip control with jets handing over to the surfaces by dynamic pressure; the ground plans the entry interface with the flight software's own predictor; then TAEM and the landing in the same run (chapter 16) | Twenty cases (approach directions, burns 105–130 m/s, ±200 km, ±1° heading, ±15 % density, ±10 % forces, pitching-moment errors) all reach the TAEM interface 5–9 km past the nominal point at Mach 2.5 and then land; nose 109–158 W/cm², under 1.6 g; 0.16 kg of jet propellant nominally, 0.75 kg with a pitching-moment error |
 | 14 | The whole return from orbit: the ground plans the deorbit from the launch's final orbit (passes, ignition time solved with the flight software's own range prediction); the flight software slews to the burn attitude, fires the orbital engine until the accelerometers have measured the Δv, updates its mass, slews to the entry attitude; then entry, TAEM and landing in the same 6-DOF run (chapter 17) | Eleven returns (the first five passes, 1 to 23 h after the launch, heading errors −16° to +9°; orbit errors of 2 km and 0.5 m/s; ±15 % density) all land; the entry interface within −46 to +81 km of the plan; 74 minutes from the burn to the stop; jets 0.17 kg, orbital engine 7.1 kg. **And the whole chain in one simulation: liftoff, orbit, burn, entry, TAEM, landing; stopped 3 h 05 min after liftoff, 1035 m past the threshold.** With the deorbit planned on board (1 ms, no ground plan) the eleven cases also land, the entry interface within 20 km of the vehicle's own prediction on the first four passes |
+| 15 | The spaceplane's deorbit and entry flight software as cFS applications (NASA core Flight System v7.0.1): an I/O application in lock-step with the simulator over UDP, the flight software with its parameters as a validated cFE table, mode changes as events (chapter 18) | The return flown under cFS is byte-identical to the in-process run (292 483 cycles), once both are compiled at the same optimisation level |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
@@ -98,6 +99,7 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [Results (17.4)](#174-results)
     - [One flight from liftoff to the stop (17.5)](#175-one-flight-from-liftoff-to-the-stop)
     - [Planning on board (17.6)](#176-planning-on-board-the-vehicle-finds-its-own-way-home)
+18. [The flight software as a flight program: cFS (step 15)](#18-the-flight-software-as-a-flight-program-cfs-step-15)
 
 ---
 
@@ -198,6 +200,10 @@ and it stops with an error if the library's data structures no longer match the 
 | `lv/sp_entry_campaign.py` | The twenty entry cases, the summary table and the chapter-16 figures |
 | `lv/sp_mission.py` | Step-14 harness: the ground segment (orbit from the launch, pass search, ignition-time solution, uplink) and the 6-DOF return from 15 minutes before the burn to the stop; `--launch` flies the launch first |
 | `lv/sp_mission_campaign.py` | The eleven returns, the summary table and the chapter-17 figures |
+| `build_cfs.sh` | Fetches cFS v7.0.1 (into `cfs/bundle`, not in the repository) and cmake, builds the spaceplane's cFS executive (chapter 18) |
+| `cfs/sp_defs/` | The cFS mission configuration: targets, startup script, OSAL and PSP options |
+| `cfs/apps/sp_io/`, `cfs/apps/sp_gnc/` | The cFS applications: the I/O card (with the wire ICD `sp_icd.h` and the bus messages `sp_msgs.h`) and the deorbit and entry flight software |
+| `lv/spcfs.py` | The simulator's side of the cFS link: a drop-in replacement for the in-process flight software (`--cfs`) |
 | `lv/sp_chain_plot.py` | The figure of the whole chain from liftoff to the stop (17.5) |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
 | `docs/` | Images used by this README; `sketches.py` draws the 3D sketches (and, with `--latch CSV`, the isolation-search chart); `structure.py` draws the structure and system figures of 4.6–4.10 and the bending and slosh figures of 4.12; `entry_sketches.py` draws chapter 12's |
@@ -4353,3 +4359,136 @@ PYTHONPATH=.pylib python3 lv/sp_mission_campaign.py --onboard --out results/sp_m
   attitude error during the burn (1.5°) comes from the jets' rate deadband alone.
 - **One vehicle configuration:** the remaining propellant (9 kg after the burn) is carried to the runway. A real
   vehicle might dump it, or burn it as part of the deorbit, to land lighter and with no hazardous propellant on board.
+
+---
+
+## 18. The flight software as a flight program: cFS (step 15)
+
+Until now the spaceplane's flight software has been a C library that the Python harness calls once per cycle: the
+right algorithms, but not a flight program. A flight program has a framework around the algorithms: tasks and
+priorities, a message bus between them, commands and telemetry, parameter tables that are loaded, validated and
+dumped, events that tell the ground what happened. This chapter puts the spaceplane's flight software into NASA's
+**core Flight System (cFS)**, the open-source framework of many NASA and other missions. The next chapter runs the
+same build on an emulated LEON3 processor under RTEMS.
+
+The steps:
+
+| Level | Where the flight software runs | Here |
+|---|---|---|
+| MIL (model in the loop) | the C library, called from Python each cycle | chapters 11–17 |
+| **SIL (software in the loop)** | **the cFS executive with the flight software as applications, a separate process on the same Linux machine** | **this chapter** |
+| PIL (processor in the loop) | the same sources cross-compiled for a LEON3, on RTEMS, in an emulator | chapter 19 |
+| HIL (hardware in the loop) | a real board with real I/O | not here |
+
+The approach, and parts of the configuration, are adapted from the autoland project, which did the same for a
+JSBSim airliner (a lock-step UDP bridge into an I/O application, cFS v7.0.1, then RCC and Renode for the LEON3).
+
+### 18.1 cFS in one page
+
+cFS has three layers:
+
+- **OSAL** (operating system abstraction layer): tasks, queues, semaphores, sockets, files, the same API on Linux,
+  RTEMS or VxWorks.
+- **PSP** (platform support package): what depends on the board, such as memory areas, resets and the boot sequence.
+- **cFE** (core Flight Executive): the services every application uses.
+  - **ES** (executive services) starts the applications listed in a startup script, each as a task with its own
+    priority and stack.
+  - **SB** (software bus) carries every message: CCSDS packets, identified by a message ID. Applications subscribe
+    to the IDs they want; a sender does not know who receives.
+  - **EVS** (event services) sends numbered, typed text events (information, error) to the ground.
+  - **TBL** (table services) manages parameter tables: registered by the application, loaded from a file or from
+    memory, validated by the application's own function, and dumped back.
+  - **TIME** keeps spacecraft time.
+
+Applications are the mission's code. The cFS distribution comes with "lab" applications for a test bench: CI_LAB
+receives commands over UDP, TO_LAB sends telemetry over UDP, SCH_LAB sends scheduled messages (for example the
+requests for housekeeping telemetry).
+
+### 18.2 The spaceplane's applications
+
+```mermaid
+flowchart LR
+  subgraph SIM["Simulator (Python, JSBSim)"]
+    H["lv/sp_mission.py --cfs<br/>lv/spcfs.py"]
+  end
+  subgraph CFS["cFS executive (build/cfs/exe/cpu1/core-cpu1)"]
+    IO["SP_IO<br/>the I/O card"]
+    GNC["SP_GNC<br/>deorbit and entry<br/>(fsw/sp_ent.c, sp_deorbit.c)"]
+    TBL[("SP_GNC.PARAMS<br/>table")]
+    LAB["CI_LAB, TO_LAB, SCH_LAB"]
+  end
+  H -- "UDP: sensors / table image / reset" --> IO
+  IO -- "UDP: commands / acknowledgement" --> H
+  IO -- "SB: SP_IO_SENS_MID<br/>SB: LOAD_PARAMS, RESET commands" --> GNC
+  GNC -- "SB: SP_GNC_OUT_MID<br/>SB: SP_GNC_ACK_MID" --> IO
+  GNC --- TBL
+```
+
+- **SP_IO** plays the avionics interface unit: it turns the simulator's packets into software-bus messages and
+  back. The exchange is **lock-step**: the simulator sends the sensors of one cycle and waits for the commands, so
+  the closed loop is deterministic and runs as fast as the two processes allow (about 120 µs per cycle here).
+- **SP_GNC** is the deorbit and entry flight software. Its algorithms are `fsw/sp_ent.c` and `fsw/sp_deorbit.c`,
+  **compiled in unchanged**: the same files as the library the harness calls. The application adds what a flight
+  program needs around them: the parameter table, one `SE_Step` per sensor message, mode changes as events,
+  housekeeping telemetry.
+- **The parameters are a cFE table,** `SP_GNC.PARAMS` (2040 bytes: the I-loads, the target, the uplinked burn). The
+  ground side prepares it as before and uploads the image. SP_GNC checks it before it accepts it: positive mass and
+  inertia, increasing table breakpoints, jet-select entries that name real jets, slew gains if a burn is uplinked.
+  Only then does it load it (`CFE_TBL_Load`). Until a valid table is loaded, SP_GNC refuses to fly. The deorbit
+  uplink (the ignition time and Δv) is an update of this table, as deorbit targets were loads for the Space Shuttle.
+- **The wire carries the flight computer's own structures,** in its own byte order, behind a 16-byte header
+  (`cfs/apps/sp_io/fsw/inc/sp_icd.h`). The ground side adapts to the target, as ground systems do from their
+  telemetry database; the flight software copies bytes and has no conversion code. (autoland chose the other way:
+  little-endian on the wire, converted on board. Both are common.)
+
+The run prints the mode changes as cFS events:
+
+```
+SP_IO 1: SP_IO initialized: UDP 50200 (ICD v1; SeSensors 128, SeCommands 384, SeParams 2040 bytes)
+SP_GNC 6: SP_GNC: state reset
+SP_GNC 3: SP_GNC: parameters loaded (2040 bytes; burn 115.0 m/s at t 900.0 s)
+SP_GNC 4: SP_GNC: mode ORBIT at t 0.0 s, h 411.9 km
+SP_GNC 4: SP_GNC: mode BURN at t 900.0 s, h 404.7 km
+SP_GNC 4: SP_GNC: mode PRE at t 1048.7 s, h 404.0 km
+SP_GNC 4: SP_GNC: mode GLIDE at t 3011.7 s, h 76.6 km
+SP_GNC 4: SP_GNC: mode TRANS at t 4764.7 s, h 38.3 km
+SP_GNC 4: SP_GNC: mode DONE at t 4875.7 s, h 28.7 km
+```
+
+### 18.3 The test: the same flight, bit for bit
+
+The nominal return (17.1), flown once with the library in the harness's process and once with SP_GNC under cFS,
+gives **byte-identical logs**: the 9750 rows of the return to the TAEM interface, the 6427 rows of TAEM and landing,
+and the plan. 292 483 cycles, each one a UDP round trip and two software-bus messages.
+
+It was not identical at the first try. The first 1160 s matched exactly, then values began to differ in their last
+bit, and the closed loop amplified the difference (the flight ended one second later). The cause: cFS builds in debug
+mode without optimisation, the harness's library with `-O2`, and at different optimisation levels gcc evaluates some
+expressions differently (for example, it fuses `sin` and `cos` of the same angle into one `sincos` call, whose last
+bit can differ). Compiling SP_GNC with `-O2` made the runs identical. The lesson is general: a "same source" claim
+must include the compiler, its flags and the maths library, or the comparison has to allow for differences in the
+last bits. On the LEON3 (chapter 19) the compiler and the maths library both change.
+
+### 18.4 Running it
+
+```bash
+./build_cfs.sh                                          # cmake (pip, no root) and cFS v7.0.1, then the build (about 1 min the first time)
+(cd build/cfs/exe/cpu1 && ./core-cpu1)                  # the executive alone: boots, waits for the simulator (Ctrl-C to stop)
+PYTHONPATH=.pylib python3 lv/sp_mission.py --cfs        # the return with the flight software under cFS (about 2 min)
+```
+
+`--cfs` starts the executive itself and stops it at the end; its console, with the events, goes to
+`build/cfs/run.log`.
+
+### 18.5 What is next
+
+- **TAEM and landing into SP_GNC.** The harness still switches to the TAEM and landing library (`sp_alg`) in Python
+  at the TAEM interface, and computes the TAEM reference profile there. In a flight program the application makes
+  that hand-over itself, with the reference profile as an I-load.
+- **The planner as its own application,** SP_PLAN, at low priority, delivering the ignition time to SP_GNC on the
+  bus: the on-board planning of 17.6 without the ground in the loop.
+- **The scheduler.** In lock-step the simulator's packets set the pace. A real flight computer runs from its own
+  clock (SCH, a 60 Hz major frame) and reads its sensors through drivers; with the LEON3, timing starts to matter.
+- **Processor in the loop** (chapter 19): the same applications cross-compiled for a LEON3 with RTEMS 5 (Gaisler's
+  RCC toolchain) in the Renode emulator. The byte order changes (big-endian), the compiler and the maths library
+  change, and the number of instructions per cycle can be measured.

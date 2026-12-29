@@ -1,0 +1,9 @@
+CFE_APP, sch_lab,  SCH_LAB_AppMain,  SCH_LAB,  35, 32768, 0x0, 0;
+CFE_APP, ci_lab,   CI_LAB_AppMain,   CI_LAB,   40, 32768, 0x0, 0;
+CFE_APP, to_lab,   TO_LAB_AppMain,   TO_LAB,   45, 32768, 0x0, 0;
+CFE_APP, sp_gnc,   SP_GNC_AppMain,   SP_GNC,   50, 65536, 0x0, 0;
+CFE_APP, sp_io,    SP_IO_AppMain,    SP_IO,    55, 32768, 0x0, 0;
+!
+! Startup script for the launchsim spaceplane (cpu1). Fields:
+! object type, path/filename, entry point, cFE name, priority, stack size, load address, exception action
+! SP_GNC runs at a higher priority (lower number) than SP_IO, which only moves data.

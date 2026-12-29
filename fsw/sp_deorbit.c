@@ -29,6 +29,8 @@
 #define DT_COARSE 30.0
 #define CK_EVERY 10                    /* a checkpoint every 300 s */
 
+static double ck[SE_N_CK][6];  /* propagation checkpoints: static working memory (one planning task at a time) */
+
 static double clampd(double x, double lo, double hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
 static double interp(double x, const double *xs, const double *ys, int n)
@@ -172,7 +174,7 @@ static void state_at(const SeParams *p, const SePlan *pl, double tau, double *x)
 		k = 0;
 	if (k >= pl->n_ck)
 		k = pl->n_ck - 1;
-	memcpy(x, pl->ck[k], 6 * sizeof(double));
+	memcpy(x, ck[k], 6 * sizeof(double));
 	t0 = k * DT_COARSE * CK_EVERY;
 	coast(p, x, &t0, tau, 10.0);
 }
@@ -356,7 +358,7 @@ int SE_PlanDeorbit(const SeParams *p, const SdParams *sd, const SeSensors *in, d
 	for (n = 0; n <= n_steps; n++) {
 		double r_e[3], ang;
 		if (n % CK_EVERY == 0 && pl->n_ck < SE_N_CK) {
-			memcpy(pl->ck[pl->n_ck], x, 6 * sizeof(double));
+			memcpy(ck[pl->n_ck], x, 6 * sizeof(double));
 			pl->n_ck++;
 		}
 		to_earth(x, NULL, tau, r_e, NULL);
