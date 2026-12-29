@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Step 11 harness: the spaceplane's approach and landing. JSBSim flies the vehicle (aircraft/spaceplane), the flight
+software (fsw/sp_alg.c) flies JSBSim, from the outer glideslope at ~3 km to a stop on the runway.
+
+  python3 lv/land.py [--out results/land/nominal] [--wind-head M/S] [--wind-cross M/S] [--dh M] [--dy M] [--dv M/S]
+
+Runway: a generic 2.5 km strip; the runway frame has x along the runway from the threshold, y right, h up.
+Navigation: truth (the sensors and navigation come next).
+"""
+import argparse
+import csv
+import math
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import jsbsim  # noqa: E402
+import spaceplane as sp  # noqa: E402
+from spfsw import MODES, LandingSoftware  # noqa: E402
+
+FT, KTS = 0.3048, 0.514444
+HZ, FSW_DIV = 120, 2                  # plant at 120 Hz, flight software at 60 Hz
+RUNWAY = {"lat": -31.0, "lon": 136.8, "elev": 0.0, "heading": 0.0, "length": 2500.0}   # generic (ASSUMED)
+RE = 6378137.0
+HAS_TAIL = False
+
+
+class Runway:
+	def __init__(self, rw=RUNWAY):
+		self.rw = rw
+		self.c, self.s = math.cos(math.radians(rw["heading"])), math.sin(math.radians(rw["heading"]))
+
+	def to_rw(self, lat, lon, h):
+		n = math.radians(lat - self.rw["lat"]) * RE
+		e = math.radians(lon - self.rw["lon"]) * RE * math.cos(math.radians(self.rw["lat"]))
+		return np.array([n * self.c + e * self.s, -n * self.s + e * self.c, h - self.rw["elev"]])
+
+	def from_rw(self, x, y):
+		n, e = x * self.c - y * self.s, x * self.s + y * self.c
+		return (self.rw["lat"] + math.degrees(n / RE), self.rw["lon"] + math.degrees(e / (RE * math.cos(math.radians(self.rw["lat"])))))
+
+	def vel_rw(self, vn, ve, vd):
+		return np.array([vn * self.c + ve * self.s, -vn * self.s + ve * self.c, -vd])
+
+
+def run(out=None, wind_head=0.0, wind_cross=0.0, dh=0.0, dy=0.0, dv=0.0, t_max=200.0, quiet=False, fsw_set=None):
+	rw = Runway()
+	fsw = LandingSoftware()
+	fsw.load_vehicle(sp)
+	if fsw_set:
+		fsw.set(**fsw_set)
+	p = fsw.p
+	# initial condition: on the outer glideslope at 3 km, at the reference speed
+	h0 = 3000.0 + dh
+	x0 = p.x_ogs - 3000.0 / math.tan(p.gam_ogs)
+	rho, sos = sp.isa(h0)
+	v0 = p.v_ref * math.sqrt(1.225 / rho) + dv
+	a0, de0, _, _, _ = sp.trim_glide(v0, h0)
+	gam0 = -p.gam_ogs
+	lat, lon = rw.from_rw(x0, dy)
+	f = jsbsim.FGFDMExec(root_dir=sp.ROOT)
+	f.set_debug_level(0)
+	f.set_aircraft_path("aircraft")
+	f.set_engine_path("engine")
+	f.set_systems_path("systems")
+	f.load_model("spaceplane")
+	f.set_dt(1.0 / HZ)
+	ar = math.radians(a0)
+	for k, x in {"ic/lat-geod-deg": lat, "ic/long-gc-deg": lon, "ic/h-sl-ft": h0 / FT, "ic/terrain-elevation-ft": RUNWAY["elev"] / FT,
+	             "ic/psi-true-deg": RUNWAY["heading"], "ic/theta-deg": a0 + math.degrees(gam0), "ic/phi-deg": 0.0,
+	             "ic/u-fps": v0 * math.cos(ar) / FT, "ic/v-fps": 0.0, "ic/w-fps": v0 * math.sin(ar) / FT}.items():
+		f[k] = x
+	# wind: from ahead (head) and from the right (cross), in the NED frame
+	hd = math.radians(RUNWAY["heading"])
+	wn = -wind_head * math.cos(hd) - wind_cross * math.cos(hd + math.pi / 2)
+	we = -wind_head * math.sin(hd) - wind_cross * math.sin(hd + math.pi / 2)
+	f["atmosphere/wind-north-fps"] = wn / FT
+	f["atmosphere/wind-east-fps"] = we / FT
+	for s_ in sp.SURF:
+		f["fcs/%s-cmd-deg" % s_] = de0 if s_ in ("wfl", "wfr") else 0.0
+	f["gear/gear-cmd-norm"] = 0.0
+	f["gear/gear-pos-norm"] = 0.0
+	f.run_ic()
+	for s_ in ("wfl", "wfr"):
+		f["fcs/%s-pos-deg" % s_] = de0
+	f["gear/gear-pos-norm"] = 0.0
+	f.run_ic()
+	f["simulation/integrator/rate/rotational"] = 4
+	f["simulation/integrator/position/rotational"] = 4
+	fsw.s.alpha = math.radians(a0)
+	global HAS_TAIL
+	HAS_TAIL = any("contact/unit[2]/WOW" in x for x in f.get_property_catalog())
+	rows, ev = [], {}
+	mode_prev, t = -1, 0.0
+	n_steps = int(t_max * HZ)
+	for i in range(n_steps):
+		t = i / HZ
+		if i % FSW_DIV == 0:
+			s = fsw.s
+			pos = rw.to_rw(f["position/lat-geod-deg"], f["position/long-gc-deg"], f["position/h-agl-ft"] * FT + RUNWAY["elev"])
+			vel = rw.vel_rw(f["velocities/v-north-fps"] * FT, f["velocities/v-east-fps"] * FT, f["velocities/v-down-fps"] * FT)
+			s.t = t
+			s.pos[:] = list(pos)
+			s.vel[:] = list(vel)
+			s.phi, s.theta = f["attitude/phi-rad"], f["attitude/theta-rad"]
+			s.psi = math.atan2(math.sin(f["attitude/psi-rad"] - hd), math.cos(f["attitude/psi-rad"] - hd))
+			s.w[:] = [f["velocities/p-rad_sec"], f["velocities/q-rad_sec"], f["velocities/r-rad_sec"]]
+			s.vtas = f["velocities/vtrue-fps"] * FT
+			s.qbar = f["aero/qbar-psf"] * 47.880259
+			s.alpha, s.beta = f["aero/alpha-rad"], f["aero/beta-rad"]
+			s.h_radar = pos[2]
+			s.wow_main = int(f["gear/unit[1]/WOW"] > 0 or f["gear/unit[2]/WOW"] > 0)
+			s.wow_nose = int(f["gear/unit/WOW"] > 0)
+			c = fsw.step()
+			for k, name in enumerate(sp.SURF):
+				f["fcs/%s-cmd-deg" % name] = c.surf[k]
+			f["gear/gear-cmd-norm"] = c.gear
+			f["fcs/left-brake-cmd-norm"] = c.brake
+			f["fcs/right-brake-cmd-norm"] = c.brake
+			f["fcs/steer-cmd-norm"] = c.steer
+			if c.mode != mode_prev:
+				ev[MODES[c.mode]] = t
+				if not quiet:
+					print("T+%6.1f s  %-9s x %7.0f m  h %6.1f m  V %5.1f m/s" % (t, MODES[c.mode], pos[0], pos[2], s.vtas))
+				mode_prev = c.mode
+			tail = f["contact/unit[5]/WOW"]
+			rows.append([t, *pos, *vel, s.vtas, c.v_eas, math.degrees(s.alpha), math.degrees(s.beta), math.degrees(s.phi), math.degrees(s.theta),
+			             math.degrees(s.psi), *[math.degrees(x) for x in s.w], c.mode, *list(c.surf), c.sb, c.de, c.da, c.dr, c.ddf, c.h_ref,
+			             math.degrees(c.gam), math.degrees(c.gam_cmd), math.degrees(c.q_cmd), math.degrees(c.phi_cmd), c.h_mg, c.brake, c.steer,
+			             f["gear/gear-pos-norm"], s.wow_main, s.wow_nose, c.alloc_sat, -f["accelerations/n-pilot-z-norm"], tail])
+			if c.mode == MODES.index("STOPPED"):
+				break
+		f.run()
+		if f["position/h-agl-ft"] < -5 or f["velocities/vt-fps"] != f["velocities/vt-fps"]:
+			break
+	cols = ["t", "x", "y", "h", "vx", "vy", "hdot", "vtas", "veas", "alpha", "beta", "phi", "theta", "psi", "p", "q", "r", "mode",
+	        *["d_" + n for n in sp.SURF], "sb", "de", "da", "dr", "ddf", "h_ref", "gam", "gam_cmd", "q_cmd", "phi_cmd", "h_mg", "brake",
+	        "steer", "gear", "wow_main", "wow_nose", "alloc_sat", "nz", "tail"]
+	A = np.array(rows)
+	res = summary(A, cols, ev)
+	if out:
+		os.makedirs(out, exist_ok=True)
+		with open(os.path.join(out, "land.csv"), "w", newline="") as fh:
+			w = csv.writer(fh)
+			w.writerow(cols)
+			w.writerows(A.tolist())
+	if not quiet:
+		report(res)
+	return res, A, cols
+
+
+def summary(A, cols, ev):
+	C = {n: A[:, k] for k, n in enumerate(cols)}
+	r = {"events": ev}
+	td = np.where(C["wow_main"] > 0)[0]
+	ogs = C["mode"] == 0
+	if ogs.any():
+		k = ogs & (C["t"] > 10)
+		r["ogs_h_err"] = float(np.abs(C["h"][k] - C["h_ref"][k]).max()) if k.any() else float("nan")
+		r["ogs_v_err"] = float(np.abs(C["veas"][k] - 105.0).max()) if k.any() else float("nan")
+		r["ogs_sb"] = (float(C["sb"][k].min()), float(C["sb"][k].max())) if k.any() else (0, 0)
+	air = C["wow_main"] == 0
+	r["nz_max"] = float(C["nz"][air].max()) if air.any() else float("nan")
+	r["theta_max"] = float(C["theta"].max())
+	r["alloc_sat_frac"] = float(C["alloc_sat"][air].mean()) if air.any() else 0.0
+	r["tail_strike"] = bool((C["tail"] > 0).any())
+	if len(td):
+		k = td[0]
+		r["td"] = {"t": float(C["t"][k]), "x": float(C["x"][k]), "y": float(C["y"][k]), "sink": float(-C["hdot"][k]),
+		           "vtas": float(C["vtas"][k]), "vg": float(math.hypot(C["vx"][k], C["vy"][k])), "theta": float(C["theta"][k]),
+		           "alpha": float(C["alpha"][k]), "phi": float(C["phi"][k]), "psi": float(C["psi"][k])}
+		gnd = np.arange(len(A)) >= k
+		r["rollout"] = {"x_stop": float(C["x"][-1]), "y_max": float(np.abs(C["y"][gnd]).max()), "stopped": bool(C["mode"][-1] == 6),
+		                "t_stop": float(C["t"][-1])}
+	return r
+
+
+def report(r):
+	ev = r["events"]
+	print("events: " + ", ".join("%s T+%.1f" % (k, v) for k, v in ev.items()))
+	if "ogs_h_err" in r:
+		print("outer glideslope: height error max %.1f m, speed error max %.1f m/s, speedbrake %.1f-%.1f deg"
+		      % (r["ogs_h_err"], r["ogs_v_err"], r["ogs_sb"][0], r["ogs_sb"][1]))
+	print("peak load factor %.2f g, peak pitch %.1f deg, allocation saturated %.1f %% of the flight%s"
+	      % (r["nz_max"], r["theta_max"], 100 * r["alloc_sat_frac"], ", TAIL STRIKE" if r["tail_strike"] else ""))
+	if "td" in r:
+		d = r["td"]
+		print("touchdown: %.0f m past the threshold, %.2f m off the centreline, sink %.2f m/s, airspeed %.1f m/s (ground %.1f), "
+		      "pitch %.1f deg, alpha %.1f deg, bank %.1f deg, heading %.1f deg"
+		      % (d["x"], d["y"], d["sink"], d["vtas"], d["vg"], d["theta"], d["alpha"], d["phi"], d["psi"]))
+		ro = r["rollout"]
+		print("rollout: %s at %.0f m past the threshold (%.0f m of runway left), max %.2f m off the centreline"
+		      % ("stopped" if ro["stopped"] else "NOT STOPPED", ro["x_stop"], RUNWAY["length"] - ro["x_stop"], ro["y_max"]))
+	else:
+		print("NO TOUCHDOWN")
+
+
+def main():
+	ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+	ap.add_argument("--out", default="results/land/nominal")
+	ap.add_argument("--wind-head", type=float, default=0.0, help="headwind [m/s]")
+	ap.add_argument("--wind-cross", type=float, default=0.0, help="crosswind from the right [m/s]")
+	ap.add_argument("--dh", type=float, default=0.0, help="initial height offset [m]")
+	ap.add_argument("--dy", type=float, default=0.0, help="initial offset from the centreline [m]")
+	ap.add_argument("--dv", type=float, default=0.0, help="initial speed offset [m/s]")
+	ap.add_argument("--set", action="append", default=[], help="flight-software parameter NAME=VALUE")
+	a = ap.parse_args()
+	fs = {k: float(v) for k, v in (s.split("=") for s in a.set)}
+	run(a.out, a.wind_head, a.wind_cross, a.dh, a.dy, a.dv, fsw_set=fs)
+
+
+if __name__ == "__main__":
+	main()
