@@ -368,7 +368,7 @@ def nav_errors(c, plant):
 
 
 class Plant:
-	def __init__(self):
+	def __init__(self, payload_kg=None):
 		self.f = f = jsbsim.FGFDMExec(root_dir=ROOT)
 		f.set_debug_level(0)
 		f.set_aircraft_path("aircraft")
@@ -377,6 +377,8 @@ class Plant:
 		if not f.load_model("electron"):
 			raise SystemExit("could not load aircraft/electron")
 		f.set_dt(DT)
+		if payload_kg is not None:
+			f["inertia/pointmass-weight-lbs[0]"] = payload_kg / 0.45359237
 		# the initial altitude is the CG's: put the pad contacts (stage-1 base, x 18 m) 3 cm above the pad
 		h_cg = 18.0 - f["inertia/cg-x-in"] * 0.0254 + 0.03
 		for k, v in {"ic/lat-geod-deg": PAD["lat"], "ic/long-gc-deg": PAD["lon"], "ic/terrain-elevation-ft": PAD["h_m"] / FT,
@@ -503,6 +505,7 @@ def main():
 	ap.add_argument("--peri", type=float, default=200.0, help="transfer-orbit perigee [km] for the kick stage (0: no kick stage)")
 	ap.add_argument("--incl", type=float, default=97.4, help="target inclination [deg]")
 	ap.add_argument("--tmax", type=float, default=12000.0)
+	ap.add_argument("--payload", type=float, default=None, help="payload mass [kg] (default: the model's 150 kg)")
 	ap.add_argument("--rec", type=float, default=0.5, help="CSV record interval [s]")
 	ap.add_argument("--struct", choices=("rigid", "slosh", "bending", "both"), default="rigid",
 	                help="structural dynamics added to the rigid vehicle (lv/flex.py, README 4.12)")
@@ -537,7 +540,7 @@ def main():
 	if a.nav != "truth" and "fd" in IMU[a.imu]:                     # FDIR thresholds for this IMU grade
 		fd = IMU[a.imu]["fd"]
 		fsw.p.fd_thr_g[:], fsw.p.fd_thr_a[:] = fd["g"], fd["a"]
-	plant = Plant()
+	plant = Plant(a.payload)
 	if a.struct != "rigid":
 		plant.struct = Structure(bending=a.struct in ("bending", "both"), slosh=a.struct in ("slosh", "both"),
 		                         EI=a.EI, zeta_s=a.slosh_zeta, zeta_b=a.bend_zeta)
