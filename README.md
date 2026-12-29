@@ -50,6 +50,8 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
 2. [Repository layout](#2-repository-layout)
 3. [Rocket primer: the ideas behind every piece](#3-rocket-primer-the-ideas-behind-every-piece)
 4. [The vehicle model](#4-the-vehicle-model)
+   - [Reaction jets: where they go and how they are sized (4.5)](#45-reaction-jets)
+   - [How the vehicle is built: system schematic, structure, manufacturing (4.6–4.11)](#46-the-vehicle-as-a-system-what-is-inside)
 5. [The flight software](#5-the-flight-software)
 6. [Avionics: sensors, navigation, FDIR and reaction jets](#6-avionics-sensors-navigation-fdir-and-reaction-jets)
 7. [The simulation harness](#7-the-simulation-harness)
