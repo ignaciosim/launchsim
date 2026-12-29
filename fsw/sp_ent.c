@@ -314,6 +314,9 @@ void SE_Step(SeState *s, const SeParams *p_in, const SeSensors *in, SeCommands *
 	}
 	cd = interp(alpha / D2R, p->a_tab, p->c_drag, SE_N_A);
 	qbar = p->mass * fmax(drag, 0.0) / (p->sref * cd);        /* dynamic pressure from the measured drag */
+	if (s->mode <= SE_BURN || in->h > p->h_pre)
+		qbar = 0.0;    /* in orbit, while burning and just after (the accelerometers still see the engine's thrust, which
+		                * would read as drag and hand roll and pitch to the surfaces in vacuum) there is no air to use */
 	heat = p->k_sg * sqrt(2.0 * qbar / (V * V) / p->r_nose) * V * V * V;
 
 	/* range and heading error to the HAC exit */

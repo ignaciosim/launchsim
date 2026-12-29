@@ -57,6 +57,9 @@ def case_dir(out, name):
 
 
 def summarize(name, r):
+	if r.get("onboard"):                             # the plan flown is the on-board one (times from the end of the launch)
+		ob = r["onboard"]
+		r = dict(r, plan=dict(r["plan"], t_ig=r["t_ho"] + ob["t_ig"], dpsi=ob["dpsi"], range=ob["range"]))
 	pl, ea, pk, ti, T = r["plan"], r.get("ei_actual", {}), r["peak"], r.get("taem_if", {}), r.get("terminal", {})
 	d, nan = T.get("td", {}), float("nan")
 	ok = bool(d) and "CRASH" not in r["events"] and "CRASH" not in T.get("events", {}) and 0.0 < T["rollout"]["x_stop"] < 2500.0
@@ -237,16 +240,21 @@ def main():
 	ap.add_argument("--out", default="results/sp_mission_campaign")
 	ap.add_argument("--figs", default="docs")
 	ap.add_argument("--replot", action="store_true")
+	ap.add_argument("--onboard", action="store_true", help="the flight software plans the deorbit (figures go to --out, not --figs)")
 	a = ap.parse_args()
+	if a.onboard:
+		a.figs = a.out
 	if a.replot:
 		figures(replot(a.out), a.out, a.figs)
 		return
 	os.makedirs(a.out, exist_ok=True)
 	runs = []
 	for name, kw in CASES:
-		r, A = sp_mission.run(case_dir(a.out, name), quiet=True, **kw)
+		r, A = sp_mission.run(case_dir(a.out, name), quiet=True, onboard=a.onboard, **kw)
 		row = summarize(name, r)
 		runs.append((name, r, A, row))
+		if a.onboard:
+			print("  on board: ignition %+.1f s against the ground's, %.1f ms" % (r["onboard"]["t_ig"] - (r["plan"]["t_ig"] - r["t_ho"]), 1e3 * r["onboard"]["cpu_s"]))
 		print("%-34s pass %d ign T+%5.2f h  EI dpsi %+5.1f err %+4.0f km  burn att %.1f  heat %3.0f  load %.2f  rev %d  jets %2.0f/%2.0f/%3.0f N s | "
 		      "IF range %+5.1f km dpsi %+4.0f | TD sink %.2f stop %4.0f  %s" % (name, row[1], row[2], row[3], row[5], row[6], row[7], row[8], row[9],
 		                                                                    row[10], row[11], row[12], row[13], row[14], row[15], row[16],

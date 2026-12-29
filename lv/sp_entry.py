@@ -154,6 +154,18 @@ def entry_plant(efs, ic, prop, rho_k=1.0, k_cx=1.0, k_cz=1.0, dcm=0.0):
 	return f
 
 
+def sense(f, s, t):
+	"""the navigation input (truth in this step) into the sensor structure s; returns the plant's mass"""
+	m = f["inertia/mass-slugs"] * SLUG
+	s.t = t
+	s.lat, s.lon, s.h = math.radians(f["position/lat-geod-deg"]), math.radians(f["position/long-gc-deg"]), f["position/h-sl-ft"] * FT
+	s.v_ned[:] = [f["velocities/v-north-fps"] * FT, f["velocities/v-east-fps"] * FT, f["velocities/v-down-fps"] * FT]
+	s.phi, s.theta, s.psi = f["attitude/phi-rad"], f["attitude/theta-rad"], f["attitude/psi-rad"]
+	s.w[:] = [f["velocities/p-rad_sec"], f["velocities/q-rad_sec"], f["velocities/r-rad_sec"]]
+	s.f_b[:] = [f["forces/fb%s-total-lbs" % a] * LBF / m for a in "xyz"]
+	return m
+
+
 def fly_entry(f, efs, t_max, quiet=False, rho_k=1.0, stop_at=None, t0=0.0):
 	"""the entry flight software flies the plant f (from orbit if a burn is uplinked) until the TAEM interface (DONE), a
 	crash, stop_at, or t_max. Returns the results and the log (COLS, every 0.5 s)"""
@@ -165,13 +177,7 @@ def fly_entry(f, efs, t_max, quiet=False, rho_k=1.0, stop_at=None, t0=0.0):
 	for i in range(int(t_max * HZ)):
 		t = t0 + i / HZ
 		if i % DIV == 0:
-			m = f["inertia/mass-slugs"] * SLUG
-			s.t = t
-			s.lat, s.lon, s.h = math.radians(f["position/lat-geod-deg"]), math.radians(f["position/long-gc-deg"]), f["position/h-sl-ft"] * FT
-			s.v_ned[:] = [f["velocities/v-north-fps"] * FT, f["velocities/v-east-fps"] * FT, f["velocities/v-down-fps"] * FT]
-			s.phi, s.theta, s.psi = f["attitude/phi-rad"], f["attitude/theta-rad"], f["attitude/psi-rad"]
-			s.w[:] = [f["velocities/p-rad_sec"], f["velocities/q-rad_sec"], f["velocities/r-rad_sec"]]
-			s.f_b[:] = [f["forces/fb%s-total-lbs" % a] * LBF / m for a in "xyz"]
+			m = sense(f, s, t)
 			c = efs.step()
 			for k, name in enumerate(sp.SURF):
 				f["fcs/%s-cmd-deg" % name] = c.surf[k]

@@ -216,6 +216,21 @@ def entry_tables(sp):
 	return T
 
 
+SE_N_ATM, SE_N_CK, SE_N_PASS = 12, 600, 16
+
+
+class DeorbitParams(ctypes.Structure):
+	_fields_ = [(n, D) for n in ("f_oms", "h_ei", "plan_days", "pass_km", "dpsi_max", "t_min_lead")] + [("pass_no", I)] + \
+	           [("atm_h", D * SE_N_ATM), ("atm_lnrho", D * SE_N_ATM)]
+
+
+class DeorbitPlan(ctypes.Structure):
+	_fields_ = [(n, I) for n in ("ok", "pass_no", "n_pass", "n_ck", "n_eval")] + \
+	           [(n, D) for n in ("t_plan", "t_ig", "t_bo", "t_ei", "t_glide", "mass_bo", "ei_lat", "ei_lon", "ei_v", "ei_gam", "ei_range", "ei_dpsi",
+	                             "glide_v", "glide_range", "glide_predict")] + \
+	           [(n, D * SE_N_PASS) for n in ("t_pass", "pass_km", "pass_dpsi", "pass_tig")] + [("ck", D * 6 * SE_N_CK)]
+
+
 class EntrySoftware:
 	def __init__(self):
 		if not os.path.exists(LIB):
@@ -232,6 +247,13 @@ class EntrySoftware:
 		lib.SE_Init(self.state)
 		lib.SE_RangePredict.restype = D
 		lib.SE_RangePredict.argtypes = [ctypes.POINTER(EntryParams), D, D, D]
+		sz2 = (I * 2)()
+		lib.SD_Sizes(sz2)
+		for name, cls, n in (("SdParams", DeorbitParams, sz2[0]), ("SePlan", DeorbitPlan, sz2[1])):
+			if ctypes.sizeof(cls) != n:
+				raise SystemExit("%s: Python copy %d bytes, library %d: lv/spfsw.py is out of date" % (name, ctypes.sizeof(cls), n))
+		self.sd, self.plan = DeorbitParams(), DeorbitPlan()
+		lib.SD_Defaults(ctypes.byref(self.sd))
 
 	def load_vehicle(self, sp, mass, runway):
 		p = self.p
@@ -253,6 +275,13 @@ class EntrySoftware:
 
 	def range_predict(self, v, k=1.0, vrot=0.0):
 		return self.lib.SE_RangePredict(ctypes.byref(self.p), v, k, vrot)
+
+	def plan_deorbit(self, mass, **kw):
+		"""the on-board planner, run once from the current navigation input (self.s); returns the plan"""
+		for k, v in kw.items():
+			setattr(self.sd, k, v)
+		self.lib.SE_PlanDeorbit(ctypes.byref(self.p), ctypes.byref(self.sd), ctypes.byref(self.s), ctypes.c_double(mass), ctypes.byref(self.plan))
+		return self.plan
 
 	def step(self):
 		self.lib.SE_Step(self.state, ctypes.byref(self.p), ctypes.byref(self.s), ctypes.byref(self.c))

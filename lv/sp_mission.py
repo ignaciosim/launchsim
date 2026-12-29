@@ -29,6 +29,7 @@ nothing there but hold attitude, and a day at 120 Hz would take an hour to compu
 """
 import argparse
 import json
+import time
 import math
 import os
 import subprocess
@@ -211,7 +212,8 @@ def handover_ic(g, t, od_dr=0.0, od_dv=0.0):
 
 # ---------------------------------------------------------------------------------------------- the mission
 def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dpsi_max=10.0, pass_no=None, lead=900.0,
-        rho_k=1.0, k_cx=1.0, k_cz=1.0, dcm=0.0, quiet=False, fsw_set=None, entry_only=False, t_max=8000.0, od_dr=0.0, od_dv=0.0):
+        rho_k=1.0, k_cx=1.0, k_cz=1.0, dcm=0.0, quiet=False, fsw_set=None, entry_only=False, t_max=8000.0, od_dr=0.0, od_dv=0.0,
+        onboard=False):
 	rw = land.Runway()
 	efs = EntrySoftware()
 	g = Ground(orbit_file, dv, efs)
@@ -219,7 +221,8 @@ def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dps
 	if fsw_set:
 		efs.set(**fsw_set)
 	plan = g.plan(days, dpsi_max, pass_no, quiet)
-	if lead is None:                                 # fly the whole orbit phase: start where the launch ended
+	from_launch = lead is None
+	if from_launch:                                  # fly the whole orbit phase: start where the launch ended
 		lead = plan["t_ig"]
 		t_max = max(t_max, lead + 5000.0)
 	t_ho = plan["t_ig"] - lead
@@ -231,9 +234,37 @@ def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dps
 	ic = handover_ic(g, t_ho, od_dr, od_dv)
 	efs.set(t_ig=lead, dv_burn=dv)
 	f = sp_entry.entry_plant(efs, ic, g.prop, rho_k, k_cx, k_cz, dcm)
+	ob = None
+	if onboard:                                      # the flight software plans for itself, from its own navigation input
+		sp_entry.sense(f, efs.s, 0.0)
+		if od_dr or od_dv:                           # the same orbit-knowledge error on board: it believes the ground's orbit
+			r_, v_ = g.state_at(t_ho)
+			re_, ve_ = g.earth(r_, v_, t_ho)
+			lat_, lon_, h_ = geodetic(re_)
+			efs.s.lat, efs.s.lon, efs.s.h = lat_, lon_, h_
+			efs.s.v_ned[:] = list(ned_to_ecef(lat_, lon_).T @ ve_)
+		t_cpu = time.process_time()
+		# from the launch: the same pass numbering as the ground's; mid-orbit: the ground's pass is the next reachable one
+		ob_pass = -1 if pass_no is None else (pass_no if from_launch else 0)
+		P = efs.plan_deorbit(g.mass, plan_days=days, dpsi_max=math.radians(dpsi_max), pass_no=ob_pass)
+		t_cpu = time.process_time() - t_cpu
+		if not P.ok:
+			raise SystemExit("on-board planning found no acceptable pass")
+		ob = {"t_ig": P.t_ig, "t_bo": P.t_bo, "t_ei": P.t_ei, "t_glide": P.t_glide, "mass_bo": P.mass_bo, "lat": math.degrees(P.ei_lat),
+		      "lon": math.degrees(P.ei_lon), "v": P.ei_v, "gam": math.degrees(P.ei_gam), "range": P.ei_range, "dpsi": math.degrees(P.ei_dpsi),
+		      "glide_v": P.glide_v, "n_pass": P.n_pass, "n_eval": P.n_eval, "cpu_s": t_cpu,
+		      "passes": [(P.t_pass[i], P.pass_km[i], math.degrees(P.pass_dpsi[i]), P.pass_tig[i]) for i in range(P.n_pass)]}
+		efs.set(t_ig=P.t_ig)
+		if not quiet:
+			print("on-board plan (%d passes in %.0f days, %d trajectory evaluations, %.1f ms of this computer's time): ignition %.1f s after the "
+			      "6-DOF start (ground: %.1f s); entry interface %.2f, %.2f deg (ground %.2f, %.2f), %.0f m/s at %.2f deg, range to go %.0f km "
+			      "(ground %.0f), heading error %+.1f deg; mass after the burn %.1f kg" % (
+				      P.n_pass, days, P.n_eval, t_cpu * 1e3, P.t_ig, lead, ob["lat"], ob["lon"], math.degrees(plan["lat"]), math.degrees(plan["lon"]),
+				      P.ei_v, ob["gam"], P.ei_range / 1e3, plan["range"] / 1e3, ob["dpsi"], P.mass_bo))
 	res, A = sp_entry.fly_entry(f, efs, t_max, quiet, rho_k)
 	res["plan"] = {k: (float(v) if isinstance(v, (float, np.floating)) else v) for k, v in plan.items()}
 	res["t_ho"] = t_ho
+	res["onboard"] = ob
 	res["t_launch"] = g.t_launch
 	C = {n: A[:, k] for k, n in enumerate(COLS)}
 	pre = np.where(C["mode"] >= ENTRY_LIB_MODES.index("PRE"))[0]
@@ -253,7 +284,7 @@ def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dps
 	if out:
 		os.makedirs(out, exist_ok=True)
 		land.write_csv(os.path.join(out, "mission.csv"), A, COLS)
-		json.dump({"plan": res["plan"], "t_ho": t_ho, "ei_actual": res.get("ei_actual"), "burn": res["burn"], "jets": res["jets"]}, open(os.path.join(out, "plan.json"), "w"), indent=1)
+		json.dump({"plan": res["plan"], "onboard": ob, "t_ho": t_ho, "ei_actual": res.get("ei_actual"), "burn": res["burn"], "jets": res["jets"]}, open(os.path.join(out, "plan.json"), "w"), indent=1)
 	if "DONE" in res["events"] and not entry_only:
 		sp_entry.land_after(f, efs, res, 1200.0, quiet, rw, None, out)
 	if not quiet:
@@ -284,6 +315,7 @@ def main():
 	ap.add_argument("--dpsi-max", type=float, default=10.0)
 	ap.add_argument("--pass", dest="pass_no", type=int, default=None)
 	ap.add_argument("--lead", type=float, default=900.0, help="start the 6-DOF simulation this long before ignition [s]")
+	ap.add_argument("--onboard", action="store_true", help="the flight software plans the deorbit itself (the ground's plan is printed for comparison)")
 	ap.add_argument("--from-launch", action="store_true", help="start the 6-DOF simulation where the launch ended (fly the whole orbit phase)")
 	ap.add_argument("--rho", type=float, default=1.0)
 	ap.add_argument("--kcx", type=float, default=1.0)
@@ -298,7 +330,7 @@ def main():
 		subprocess.run([sys.executable, os.path.join(HERE, "fly.py"), "--alt", "400", "--incl", "45", "--out",
 		                os.path.dirname(a.orbit)], check=True)
 	r, _ = run(a.out, a.orbit, a.dv, a.days, a.dpsi_max, a.pass_no, None if a.from_launch else a.lead, a.rho, a.kcx, a.kcz, a.dcm,
-	           entry_only=a.entry_only, od_dr=a.od_dr, od_dv=a.od_dv)
+	           entry_only=a.entry_only, od_dr=a.od_dr, od_dv=a.od_dv, onboard=a.onboard)
 	timeline(r, os.path.join(os.path.dirname(a.orbit), "summary.txt"))
 
 

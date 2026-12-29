@@ -8,5 +8,5 @@ gcc $CFLAGS -Ifsw fsw/lv_gnc.c fsw/lv_nav.c fsw/lv_sp.c fsw/lv_fdir.c fsw/lv_rcs
 echo "built build/mil/liblv_gnc.so"
 gcc $CFLAGS -Ifsw fsw/cap_gnc.c fsw/lv_rcs.c fsw/lv_fdir.c -lm -o build/mil/libcap_gnc.so
 echo "built build/mil/libcap_gnc.so (the entry capsule, step 9)"
-gcc $CFLAGS -Ifsw fsw/sp_alg.c fsw/sp_ent.c -lm -o build/mil/libsp_alg.so
+gcc $CFLAGS -Ifsw fsw/sp_alg.c fsw/sp_ent.c fsw/sp_deorbit.c -lm -o build/mil/libsp_alg.so
 echo "built build/mil/libsp_alg.so (the spaceplane: deorbit, entry, TAEM, approach and landing, steps 11-14)"

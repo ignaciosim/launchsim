@@ -104,6 +104,40 @@ typedef struct {
 	double resid[6];                       /* sigma-delta residual impulse per jet group [N m s] */
 } SeState;
 
+/* ---------------- on-board deorbit planning (step 14b, sp_deorbit.c) ----------------
+ * A background task, run once in ORBIT before the burn (the harness plays the scheduler; in cFS a low-priority app):
+ * from the navigated state, find the passes near the target, solve the ignition time for each (burn, coast, a
+ * point-mass pre-entry, then the guidance's own range prediction), take the first acceptable one. */
+#define SE_N_ATM 12    /* on-board atmosphere: ln(density) at 40, 50, ... 150 km */
+#define SE_N_CK 600    /* propagation checkpoints, every 300 s (2 days) */
+#define SE_N_PASS 16
+
+typedef struct {
+	double f_oms;                          /* orbital engine thrust [N] */
+	double h_ei;                           /* entry interface [m] */
+	double plan_days;                      /* look-ahead window [day] */
+	double pass_km;                        /* a pass: the ground track comes this close to the target [km] */
+	double dpsi_max;                       /* largest acceptable heading error at the entry interface [rad] */
+	double t_min_lead;                     /* earliest ignition after planning (time to slew) [s] */
+	int pass_no;                           /* -1: the first pass with an acceptable heading error; else the pass_no-th
+	                                        * reachable pass (0: the next), whatever its heading error */
+	double atm_h[SE_N_ATM], atm_lnrho[SE_N_ATM];
+} SdParams;
+
+typedef struct {
+	int ok, pass_no, n_pass, n_ck, n_eval;
+	double t_plan, t_ig, t_bo, t_ei, t_glide;      /* flight-software time [s] */
+	double mass_bo;                                /* mass after the burn [kg] */
+	double ei_lat, ei_lon, ei_v, ei_gam, ei_range, ei_dpsi;   /* entry interface: [rad], [m/s], [rad], [m], [rad] */
+	double glide_v, glide_range, glide_predict;    /* where the glide starts: speed, range to go, predicted range */
+	double t_pass[SE_N_PASS], pass_km[SE_N_PASS], pass_dpsi[SE_N_PASS], pass_tig[SE_N_PASS];   /* [s from planning], [km], [rad], [s] */
+	double ck[SE_N_CK][6];                         /* inertial state checkpoints (working memory) */
+} SePlan;
+
+void SD_Defaults(SdParams *d);
+int SE_PlanDeorbit(const SeParams *p, const SdParams *d, const SeSensors *in, double mass, SePlan *pl);
+void SD_Sizes(int *out);                   /* sizeof SdParams, SePlan */
+
 void SE_Sizes(int *out);                   /* sizeof SeSensors, SeCommands, SeParams, SeState */
 void SE_Defaults(SeParams *p);
 void SE_Init(SeState *s);

@@ -30,7 +30,7 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 11 | Spaceplane approach and landing: C99 flight software (`fsw/sp_alg.c`) from a 22° outer glideslope at 3 km through pre-flare, flare, derotation and rollout; attitude-command flare from an on-board lift model, wind-adapted glideslope, partial decrab, speed-limited nose-wheel steering (chapter 14) | Eleven cases (headwind, tailwind, crosswind to 8 m/s, ±300 m height, 300 m lateral, ±12 m/s): touchdown 160–180 m past the threshold, sink 0.9–1.3 m/s, pitch 13–15° (tail strike 18.6°), ≥ 1.1 km of runway left |
 | 12 | Spaceplane TAEM: from Mach 2.5, 29 km, ~100 km out to the outer glideslope; heading-alignment circle with energy-based side choice, S-turns, maximum-L/D glide, reference profile as ground-computed I-loads, α command from Mach-dependent on-board tables, speedbrake as supersonic pitch trim, yaw-priority allocation, wind-corrected range to go (chapter 15) | Thirteen cases (±35/25 km of range, other bearings, 15 m/s winds, ±2 km, Mach 2.2–2.8) all reach the glideslope within 40 m of the centreline and 101 m of its height at 106–113 m/s, then land (sink 0.8–1.3 m/s) |
 | 13 | Spaceplane hypersonic entry: from the deorbit burn's entry interface (120 km, 7.9 km/s inertial, ~12,000 km out) to Mach 2.5; C99 flight software (`fsw/sp_ent.c`) with Shuttle-style drag-tracking guidance (heating, load and dynamic-pressure limits in the reference, range factor, range-solved transition, bank reversals), bank/α/sideslip control with jets handing over to the surfaces by dynamic pressure; the ground plans the entry interface with the flight software's own predictor; then TAEM and the landing in the same run (chapter 16) | Twenty cases (approach directions, burns 105–130 m/s, ±200 km, ±1° heading, ±15 % density, ±10 % forces, pitching-moment errors) all reach the TAEM interface 5–9 km past the nominal point at Mach 2.5 and then land; nose 109–158 W/cm², under 1.6 g; 0.16 kg of jet propellant nominally, 0.75 kg with a pitching-moment error |
-| 14 | The whole return from orbit: the ground plans the deorbit from the launch's final orbit (passes, ignition time solved with the flight software's own range prediction); the flight software slews to the burn attitude, fires the orbital engine until the accelerometers have measured the Δv, updates its mass, slews to the entry attitude; then entry, TAEM and landing in the same 6-DOF run (chapter 17) | Eleven returns (the first five passes, 1 to 23 h after the launch, heading errors −16° to +9°; orbit errors of 2 km and 0.5 m/s; ±15 % density) all land; the entry interface within −46 to +81 km of the plan; 74 minutes from the burn to the stop; jets 0.17 kg, orbital engine 7.1 kg. **And the whole chain in one simulation: liftoff, orbit, burn, entry, TAEM, landing; stopped 3 h 05 min after liftoff, 1035 m past the threshold** |
+| 14 | The whole return from orbit: the ground plans the deorbit from the launch's final orbit (passes, ignition time solved with the flight software's own range prediction); the flight software slews to the burn attitude, fires the orbital engine until the accelerometers have measured the Δv, updates its mass, slews to the entry attitude; then entry, TAEM and landing in the same 6-DOF run (chapter 17) | Eleven returns (the first five passes, 1 to 23 h after the launch, heading errors −16° to +9°; orbit errors of 2 km and 0.5 m/s; ±15 % density) all land; the entry interface within −46 to +81 km of the plan; 74 minutes from the burn to the stop; jets 0.17 kg, orbital engine 7.1 kg. **And the whole chain in one simulation: liftoff, orbit, burn, entry, TAEM, landing; stopped 3 h 05 min after liftoff, 1035 m past the threshold.** With the deorbit planned on board (1 ms, no ground plan) the eleven cases also land, the entry interface within 20 km of the vehicle's own prediction on the first four passes |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
@@ -97,6 +97,7 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [The flight software: deorbit modes (17.3)](#173-the-flight-software-deorbit-modes)
     - [Results (17.4)](#174-results)
     - [One flight from liftoff to the stop (17.5)](#175-one-flight-from-liftoff-to-the-stop)
+    - [Planning on board (17.6)](#176-planning-on-board-the-vehicle-finds-its-own-way-home)
 
 ---
 
@@ -191,6 +192,7 @@ and it stops with an error if the library's data structures no longer match the 
 | `lv/land_campaign.py` | The eleven landing cases, the summary table and the chapter-14 figures |
 | `lv/taem.py` | Step-12 harness: the TAEM reference profile (I-loads) from the trimmed vehicle model, and a flight from Mach 2.5 to the stop |
 | `lv/taem_campaign.py` | The thirteen TAEM cases, the summary table and the chapter-15 figures |
+| `fsw/sp_deorbit.c` | On-board deorbit planning (step 14, 17.6): pass search, ignition time by secant over its own burn, coast and point-mass pre-entry |
 | `fsw/sp_ent.h`, `fsw/sp_ent.c` | The spaceplane's deorbit and entry flight software (C99, steps 13–14): eigenaxis slews, the accelerometer-terminated deorbit burn and the mass update; drag-tracking guidance with the on-board range predictor, transition, bank reversals; bank/α/sideslip control, jets-to-surfaces blending, jet selection and pulse modulation. Built into `libsp_alg.so` with TAEM and landing |
 | `lv/sp_entry.py` | Step-13 harness: entry interface from the deorbit burn, the ground's entry-interface planning, JSBSim with the twelve jets as forces, the hand-over to TAEM and landing in the same run |
 | `lv/sp_entry_campaign.py` | The twenty entry cases, the summary table and the chapter-16 figures |
@@ -4158,13 +4160,13 @@ simulation.
 | Case | Ignition after the launch | Heading error at the entry interface | Entry interface: actual − planned range | Peak heating | Peak load | Jets: orbit, coast, entry | At the TAEM interface: range left, heading error | Touchdown sink | Stop |
 |---|---|---|---|---|---|---|---|---|---|
 | **Nominal (pass 0)** | 0.96 h | −6.4° | +26 km | 130 W/cm² | 1.55 g | 7, 16, 349 N·s | −7.5 km, −11° | 1.15 m/s | 1034 m |
-| Pass 1 | 4.51 h | −16.3° | +27 km | 124 | 1.43 | 7, 16, 349 | −4.0, +16° | 1.15 | 1034 |
-| Pass 2 | 6.14 h | −9.9° | −4 km | 119 | 1.50 | 6, 11, 356 | −6.0, −21° | 1.16 | 1034 |
-| Pass 3 | 7.74 h | +2.1° | +10 km | 117 | 1.35 | 6, 11, 367 | −8.3, −2° | 1.15 | 1034 |
+| Pass 1 | 4.51 h | −16.3° | +27 km | 124 | 1.43 | 7, 15, 355 | −5.0, +17° | 0.89 | 1034 |
+| Pass 2 | 6.14 h | −9.9° | −4 km | 119 | 1.49 | 7, 15, 359 | −5.6, −21° | 0.90 | 1034 |
+| Pass 3 | 7.74 h | +2.1° | +10 km | 117 | 1.38 | 7, 16, 373 | −8.3, −2° | 1.11 | 1034 |
 | Pass 4 | 22.72 h | +9.1° | +79 km | 127 | 1.30 | 7, 16, 363 | −8.7, +4° | 1.15 | 1034 |
-| Orbit 2 km ahead of the ground's | 0.96 h | −6.4° | +18 km | 132 | 1.52 | 7, 15, 349 | −7.0, −12° | 1.07 | 1034 |
+| Orbit 2 km ahead of the ground's | 0.96 h | −6.4° | +18 km | 132 | 1.54 | 7, 15, 349 | −7.7, −11° | 1.05 | 1034 |
 | Orbit 2 km behind | | | +20 km | 128 | 1.53 | 7, 16, 355 | −7.0, −11° | 0.86 | 1034 |
-| Orbit 0.5 m/s fast | | | −46 km | 129 | 1.56 | 7, 15, 345 | −6.9, −14° | 0.82 | 1034 |
+| Orbit 0.5 m/s fast | | | −46 km | 129 | 1.56 | 7, 15, 345 | −7.0, −15° | 0.83 | 1034 |
 | Orbit 0.5 m/s slow | | | +81 km | 131 | 1.50 | 7, 16, 355 | −7.6, −8° | 1.16 | 1034 |
 | Density −15 % | | | +26 km | 129 | 1.54 | 7, 16, 347 | −8.1, −11° | 1.90 | 1154 |
 | Density +15 % | | | +26 km | 131 | 1.52 | 7, 16, 353 | −6.9, −11° | **2.42** | 827 |
@@ -4232,7 +4234,88 @@ chain switches models at the separation state, as a real separation switches veh
 forward, belly down, at rest relative to that attitude. The launcher's own attitude at the end of its flight is not
 carried over, nor is any separation impulse: the slew that follows (2 minutes, 7 N·s of jets) would absorb either.
 
-### 17.6 Running it
+### 17.6 Planning on board: the vehicle finds its own way home
+
+Everything so far had the ground plan the deorbit. Nothing in that plan needs the ground, though: it is an orbit
+propagation, a pass search and a one-dimensional root search, all small enough for a flight computer. With
+`--onboard`, the flight software plans for itself (`fsw/sp_deorbit.c`, `SE_PlanDeorbit`). Its only inputs are the
+runway (in its parameters, as before), its own navigation input and its mass estimate:
+
+1. **The state, inertial.** The navigated position and Earth-relative velocity, turned into an inertial frame that
+   coincides with the Earth-fixed one at the moment of planning.
+2. **The passes.** A J2 propagation over two days at 30 s steps, keeping a checkpoint every 300 s. A pass is a
+   closest approach of the ground track to the HAC exit within 1500 km: 11–12 of them in two days.
+3. **The ignition time for a pass,** by secant, as the ground does. But each evaluation is a small simulation of what
+   the flight software itself will do:
+   - propagate from the nearest checkpoint to the trial ignition;
+   - fly the burn as BURN flies it: thrust against the inertial velocity, ended when the integrated acceleration
+     reaches 115 m/s, mass by the rocket equation;
+   - coast to 120 km;
+   - fly the pre-entry as a point mass, wings level, with the software's own drag and L/D tables and its own
+     atmosphere table (12 values of density from 40 to 150 km), until the glide-start conditions of 16.5 are met;
+   - there, compare the range to go with the guidance's own range prediction at range factor 1.
+
+   The ground needed a JSBSim trial entry for the pre-entry distance (17.2); on board, the point mass does it.
+4. **The choice:** the first pass whose heading error at the entry interface is within 10°, as the ground's rule.
+   ORBIT and BURN then fly that ignition time exactly as they fly an uplinked one.
+
+It costs 3–4 trajectory evaluations and about 1.2 ms of this computer's time; a LEON3 flight computer is roughly a hundred
+times slower, so well under a second. In a real flight program it would be a background task, run once in orbit;
+in cFS, a low-priority application. Here the harness calls it once at the start of the 6-DOF run, from the same
+navigation input the flight software sees at its first cycle.
+
+**How good is the on-board plan?** Better than the ground's, because it models its own pre-entry rather than a
+generic one. On the nominal pass:
+
+| | On-board prediction | Flown |
+|---|---|---|
+| Entry interface | T+2736.0 s, 35.85°, 43.67° | T+2734.5 s, 35.89°, 43.57° |
+| Glide start | T+2989.0 s, 7505 m/s | T+2991.0 s, 7497 m/s |
+| Range factor needed at the glide start | 1 (by construction) | 0.995 (with the ground's plan: 1.009) |
+
+The on-board plan ignites 22 s earlier than the ground's and aims the entry interface 155 km further out. Both are
+within the guidance's margin; the on-board one is closer to what the guidance needs.
+
+**The campaign with on-board planning** (`lv/sp_mission_campaign.py --onboard`). For the orbit-determination cases
+the on-board planner is given the same error as the ground had (it plans from the orbit the ground believed in), so
+the comparison is fair: an on-board planner is exactly as good as the navigation it is fed.
+
+| Case | Ignition, on board − ground | Entry interface: actual − on-board prediction | At the TAEM interface: range left, heading error | Touchdown sink | Stop |
+|---|---|---|---|---|---|
+| **Nominal (pass 0)** | −21.9 s | +10 km | −8.1 km, −7° | 1.11 m/s | 1034 m |
+| Pass 1 | −48.4 s | −11 km | −5.1 km, +19° | 1.16 | 1034 |
+| Pass 2 | −46.9 s | −19 km | −7.0 km, −16° | 1.04 | 1034 |
+| Pass 3 | −20.1 s | −20 km | −8.3 km, −6° | 1.11 | 1034 |
+| Pass 4 (23 h) | −2.0 s | +64 km | −8.3 km, +3° | 0.95 | 1035 |
+| Orbit 2 km ahead of the believed one | −21.9 s | +2 km | −7.9 km, −6° | 0.89 | 1035 |
+| Orbit 2 km behind | −21.9 s | +8 km | −8.0 km, −10° | 1.16 | 1034 |
+| Orbit 0.5 m/s fast | −21.9 s | −62 km | −7.1 km, −10° | 0.93 | 1034 |
+| Orbit 0.5 m/s slow | −21.9 s | +68 km | −7.8 km, −4° | 0.88 | 1035 |
+| Density −15 % | −21.9 s | +10 km | −8.3 km, −6° | 1.61 | 1154 |
+| Density +15 % | −21.9 s | +10 km | −7.4 km, −6° | 2.42 | 828 |
+
+All eleven land. On the first four passes the entry interface comes within 20 km of the on-board prediction, against
+up to 27 km for the ground's. Pass 4 is planned 23 hours ahead: there the difference between the planner's J2 gravity
+and the simulator's gravity model has had a day to grow, hence 64 km. A real planner would replan after a few orbits
+anyway, with a fresher state. The velocity-knowledge cases still move the entry interface by 60–70 km, as in 17.4:
+planning on board does not remove the need to know the orbit. It moves that need into the vehicle's navigation.
+
+**A bug the end-to-end runs found.** The first on-board run of pass 1 drifted to 7° of attitude error during the
+burn. During the burn the accelerometers measure the engine's thrust, and the flight software estimated dynamic
+pressure from the measured "drag", as it does in the atmosphere. So the blending of 16.6 handed roll and pitch to the
+elevons, in vacuum, and the jets fired only when the aileron command saturated. The fix: in ORBIT and BURN, and
+anywhere above 100 km, there is no air to use, and the dynamic-pressure estimate is zero. Earlier runs had hidden it,
+because the roll rate left over from the slew happened to be small. The burn attitude errors in 17.4 are from the
+corrected software. This is the second time the thrust has been mistaken for drag (the first gave the 100 km gate on
+pre-entry, 17.3). An accelerometer cannot tell thrust from drag; the software has to know which one it is looking at.
+
+**What it means.** The ground no longer has to plan the deorbit, only to give the runway, and the go-ahead if it
+wants one. What it cannot yet hand over is the orbit knowledge: here the navigation is truth. Without GNSS, which
+launchsim leaves out on purpose, the vehicle would need either occasional state-vector uplinks from ground tracking
+(the ground supplies a fix, not a decision) or autonomous optical navigation: the Earth's horizon and landmarks.
+That is a navigation step of its own.
+
+### 17.7 Running it
 
 ```bash
 ./build.sh
@@ -4244,17 +4327,22 @@ python3 lv/sp_chain_plot.py                                             # its fi
 PYTHONPATH=.pylib python3 lv/sp_mission.py --pass 4                     # a later pass (here 23 h after the launch)
 PYTHONPATH=.pylib python3 lv/sp_mission.py --od-dr 2000 --rho 1.15      # an orbit-determination error and denser air
 PYTHONPATH=.pylib python3 lv/sp_mission_campaign.py                     # the eleven cases, the table and the figures (about 12 min)
+PYTHONPATH=.pylib python3 lv/sp_mission.py --onboard                    # the flight software plans the deorbit itself (17.6)
+PYTHONPATH=.pylib python3 lv/sp_mission.py --onboard --from-launch --orbit results/sp_chain/launch/final_state.json --out results/sp_chain_onboard
+                                                                        # the whole chain, planned on board from the separation
+PYTHONPATH=.pylib python3 lv/sp_mission_campaign.py --onboard --out results/sp_mission_campaign_onboard
 ```
 
 `results/sp_mission/` holds `mission.csv` (from 15 minutes before the burn to the TAEM interface, every 0.5 s),
 `terminal.csv` (TAEM to the stop) and `plan.json` (the uplink, the planned and actual entry interfaces, the burn).
 
-### 17.7 What is simplified, and what comes next
+### 17.8 What is simplified, and what comes next
 
 - **Navigation is still truth,** from orbit to the stop. The obvious next step: star tracker and IMU in orbit
   (chapter 6's stellar-inertial filter, here on the spaceplane's own units, 13.6), the IMU alone through the burn and
   blackout, then flush air data and the landing aid in the atmosphere. The burn's accelerometer cutoff and the entry's
   drag tracking both run on the IMU, so its errors become the return's dispersions.
+- **The orbit knowledge is perfect** (truth navigation), whether the ground plans or the vehicle does (17.6).
 - **Perfect orbit determination at hand-over.** The coast to a later pass is propagated rather than flown (17.2);
   on the first pass the whole chain is flown (17.5).
 - **No phasing.** The ground waits for a pass; it does not change the orbit to make one come sooner. With 16 kg of
