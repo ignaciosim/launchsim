@@ -213,7 +213,7 @@ def handover_ic(g, t, od_dr=0.0, od_dv=0.0):
 # ---------------------------------------------------------------------------------------------- the mission
 def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dpsi_max=10.0, pass_no=None, lead=900.0,
         rho_k=1.0, k_cx=1.0, k_cz=1.0, dcm=0.0, quiet=False, fsw_set=None, entry_only=False, t_max=8000.0, od_dr=0.0, od_dv=0.0,
-        onboard=False, cfs=False, pil=False):
+        onboard=False, cfs=False, pil=False, replay=False):
 	rw = land.Runway()
 	if pil:                                          # on the emulated LEON3, already booted by cfs/pil/run_pil.sh (chapter 19)
 		import spcfs
@@ -242,6 +242,9 @@ def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dps
 	ic = handover_ic(g, t_ho, od_dr, od_dv)
 	efs.set(t_ig=lead, dv_burn=dv)
 	f = sp_entry.entry_plant(efs, ic, g.prop, rho_k, k_cx, k_cz, dcm)
+	if replay:                                   # position, attitude, surfaces at 30 Hz for 3D viewers (README chapter 20)
+		import replay as replay_mod
+		f = replay_mod.Recorder(f, "spaceplane")
 	ob = None
 	if onboard:                                      # the flight software plans for itself, from its own navigation input
 		sp_entry.sense(f, efs.s, 0.0)
@@ -297,6 +300,10 @@ def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dps
 		json.dump({"plan": res["plan"], "onboard": ob, "t_ho": t_ho, "ei_actual": res.get("ei_actual"), "burn": res["burn"], "jets": res["jets"]}, open(os.path.join(out, "plan.json"), "w"), indent=1)
 	if "DONE" in res["events"] and not entry_only:
 		sp_entry.land_after(f, efs, res, 1200.0, quiet, rw, None, out)
+	if replay and out:
+		n = f.save(os.path.join(out, "replay.npz"))
+		if not quiet:
+			print("replay: %d frames -> %s" % (n, os.path.join(out, "replay.npz")))
 	if cfs:
 		res["cfs"] = {"cycles": efs.cycles, "loads": efs.loads, "wall_s": efs.wall}
 		if out:                                      # the flight computer's own execution-time measurements (chapter 19.7)
@@ -346,13 +353,14 @@ def main():
 	ap.add_argument("--od-dr", type=float, default=0.0, help="orbit-determination error along the track at hand-over [m]")
 	ap.add_argument("--od-dv", type=float, default=0.0, help="orbit-determination error along the track at hand-over [m/s]")
 	ap.add_argument("--entry-only", action="store_true")
+	ap.add_argument("--replay", action="store_true", help="also write replay.npz (and the launch's, with --launch) for 3D viewers (README chapter 20)")
 	ap.add_argument("--out", default="results/sp_mission")
 	a = ap.parse_args()
 	if a.launch:
 		subprocess.run([sys.executable, os.path.join(HERE, "fly.py"), "--alt", "400", "--incl", "45", "--out",
-		                os.path.dirname(a.orbit)], check=True)
+		                os.path.dirname(a.orbit)] + (["--replay"] if a.replay else []), check=True)
 	r, _ = run(a.out, a.orbit, a.dv, a.days, a.dpsi_max, a.pass_no, None if a.from_launch else a.lead, a.rho, a.kcx, a.kcz, a.dcm,
-	           entry_only=a.entry_only, od_dr=a.od_dr, od_dv=a.od_dv, onboard=a.onboard, cfs=a.cfs, pil=a.pil)
+	           entry_only=a.entry_only, od_dr=a.od_dr, od_dv=a.od_dv, onboard=a.onboard, cfs=a.cfs, pil=a.pil, replay=a.replay)
 	timeline(r, os.path.join(os.path.dirname(a.orbit), "summary.txt"))
 
 

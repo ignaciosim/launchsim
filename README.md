@@ -32,6 +32,7 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 13 | Spaceplane hypersonic entry: from the deorbit burn's entry interface (120 km, 7.9 km/s inertial, ~12,000 km out) to Mach 2.5; C99 flight software (`fsw/sp_ent.c`) with Shuttle-style drag-tracking guidance (heating, load and dynamic-pressure limits in the reference, range factor, range-solved transition, bank reversals), bank/α/sideslip control with jets handing over to the surfaces by dynamic pressure; the ground plans the entry interface with the flight software's own predictor; then TAEM and the landing in the same run (chapter 16) | Twenty cases (approach directions, burns 105–130 m/s, ±200 km, ±1° heading, ±15 % density, ±10 % forces, pitching-moment errors) all reach the TAEM interface 5–9 km past the nominal point at Mach 2.5 and then land; nose 109–158 W/cm², under 1.6 g; 0.16 kg of jet propellant nominally, 0.75 kg with a pitching-moment error |
 | 14 | The whole return from orbit: the ground plans the deorbit from the launch's final orbit (passes, ignition time solved with the flight software's own range prediction); the flight software slews to the burn attitude, fires the orbital engine until the accelerometers have measured the Δv, updates its mass, slews to the entry attitude; then entry, TAEM and landing in the same 6-DOF run (chapter 17) | Eleven returns (the first five passes, 1 to 23 h after the launch, heading errors −16° to +9°; orbit errors of 2 km and 0.5 m/s; ±15 % density) all land; the entry interface within −46 to +81 km of the plan; 74 minutes from the burn to the stop; jets 0.17 kg, orbital engine 7.1 kg. **And the whole chain in one simulation: liftoff, orbit, burn, entry, TAEM, landing; stopped 3 h 05 min after liftoff, 1035 m past the threshold.** With the deorbit planned on board (1 ms, no ground plan) the eleven cases also land, the entry interface within 20 km of the vehicle's own prediction on the first four passes |
 | 15 | The spaceplane's deorbit and entry flight software as cFS applications (NASA core Flight System v7.0.1): an I/O application in lock-step with the simulator over UDP, the flight software with its parameters as a validated cFE table, mode changes as events (chapter 18) | The return flown under cFS is byte-identical to the in-process run (292 483 cycles), once both are compiled at the same optimisation level. **And on an emulated LEON3 under RTEMS 5 (chapter 19):** the same return lands identically to the printed digit (stop 1034 m, sink 1.16 against 1.15 m/s); the runs part from last-bit differences in the maths library, 0.4 km apart at the TAEM interface |
+| 16 | Replay in FlightGear: a 30 Hz replay log recorded from JSBSim's own properties (`--replay`), FlightGear models generated from the simulation's geometry (launcher stages, fairing and plumes appearing and going; the spaceplane's seven surfaces and gear animated), and a native-FDM stream to FlightGear on the Mac; the runway placed on Woomera's 18/36 | The return's logs unchanged with the recorder (byte-identical); the logged touchdown lands 164 m down Woomera's runway 36, 0.08 m off its centreline |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
@@ -101,6 +102,7 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [Planning on board (17.6)](#176-planning-on-board-the-vehicle-finds-its-own-way-home)
 18. [The flight software as a flight program: cFS (step 15)](#18-the-flight-software-as-a-flight-program-cfs-step-15)
 19. [Processor in the loop: the flight software on an emulated LEON3 (step 15)](#19-processor-in-the-loop-the-flight-software-on-an-emulated-leon3-step-15); [its execution budget](#197-the-execution-budget-how-much-of-the-leon3-does-a-cycle-take)
+20. [Seeing it: replay in FlightGear (step 16)](#20-seeing-it-replay-in-flightgear-step-16)
 
 ---
 
@@ -207,6 +209,9 @@ and it stops with an error if the library's data structures no longer match the 
 | `build_pil.sh`, `cfs/pil/`, `cfs/psp/net_leon3_rtems/` | The LEON3 build (RCC, RTEMS 5), the Renode machine script and the run script (private network namespace, no root), the network module (chapter 19) |
 | `lv/pil_compare.py` | The LEON3 run against the in-process run: the divergence figure (19.4) |
 | `lv/pil_budget.py` | The execution budget from the flight computer's own clock: instructions per cycle on the LEON3, the guidance spike, the planner (19.7) |
+| `lv/replay.py` | The replay recorder: wraps the JSBSim object and logs position, attitude, stages, plumes, surfaces and gear at 30 Hz (`--replay` in `fly.py` and `sp_mission.py`; chapter 20) |
+| `lv/fg_models.py`, `fg/LaunchSim/` | The FlightGear models of the launcher and the spaceplane, generated from the simulation's geometry, and the generated aircraft package |
+| `lv/fg_replay.py` | Streams replay logs to FlightGear (native FDM over UDP), with the runway placed on Woomera's 18/36 |
 | `lv/spcfs.py` | The simulator's side of the cFS link: a drop-in replacement for the in-process flight software (`--cfs`) |
 | `lv/sp_chain_plot.py` | The figure of the whole chain from liftoff to the stop (17.5) |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
@@ -4731,3 +4736,104 @@ python3 lv/pil_budget.py                                              # the tabl
   to the stop, runs on the LEON3.
 - **A real scheduler.** In lock-step the simulator sets the pace; a flight computer runs from its own clock (SCH at
   60 Hz), and the budget of 19.7 becomes deadlines that can be missed.
+
+---
+
+## 20. Seeing it: replay in FlightGear (step 16)
+
+Every result so far is a log and a plot. [FlightGear](https://www.flightgear.org), the open-source flight
+simulator, can turn a log back into a flight to watch: the launcher climbing out of Mahia and dropping its
+stages, the spaceplane gliding in over the South Australian desert and touching down at Woomera. It helps
+intuition, it shows things a plot hides (how violent the bank reversals look, what 40° of angle of attack means),
+and it is a good way to show the work. The autoland project built the same thing for its airliner and drone (its
+chapter 12); launchsim reuses its approach, adapted and credited in each file.
+
+### 20.1 How it works
+
+FlightGear can run **without its own flight model** (`--fdm=null`) and take the vehicle's state from outside, over
+UDP, in its *native FDM* format: one C structure, `FGNetFDM` (version 24, 408 bytes, big-endian), carrying position,
+attitude, rates, speeds, engine data, gear and control surfaces. FlightGear moves the 3D model, animates it from
+those fields and draws the world around it. Three pieces make it work here:
+
+| Piece | What it does |
+|---|---|
+| `lv/replay.py` | A **recorder** that wraps the JSBSim object: the simulators use it as before (`f[...]`, `f.run()`), and it records a row every 1/30 s of simulated time, straight from JSBSim's properties: geodetic position, Euler angles, airspeed, the stages still attached (the point masses of 4.1), each engine's thrust and the CG station for the launcher; the seven surfaces, the gear and the jets for the spaceplane. `fly.py --replay` and `sp_mission.py --replay` write `replay.npz`. The flight is unchanged: with the recorder, the return's logs are byte-identical to the reference |
+| `lv/fg_models.py` | **The 3D models**, generated from the geometry the simulation itself uses: the launcher from the stations of 4.7 (`docs/structure.py`), the spaceplane from `lv/spaceplane.py` (body, canted fins, the seven surfaces hinged on their real hinge lines, the gear). One FlightGear aircraft package, `fg/LaunchSim`, holds both, so one FlightGear session replays the launch and then the return |
+| `lv/fg_replay.py` | **The stream:** packs one `FGNetFDM` per logged frame and sends it at the logged pace (real time, or `--speed`), with an automatic speed-up (`--warp`, ×20) above 130 km, where long coasts show little |
+
+![The FlightGear models](docs/fg_models.png)
+
+*The generated models, drawn from the AC3D file FlightGear loads: the launcher with all its parts (in a replay, the
+plumes, the fairing and the stages appear and disappear as they do in flight) and the spaceplane, gear down.*
+
+**One model, many states.** The native-FDM structure was made for aeroplanes: it has no field for "stage 1 has
+separated". It does have fields that FlightGear writes into properties a model can animate on, so the replay uses
+them as carriers, and the model's animations read them back:
+
+| Field (FlightGear property) | Carries |
+|---|---|
+| fuel tank 3 (`/consumables/fuel/tank[3]/level-gal_us`) | which vehicle: 0 the launcher, 1 the spaceplane |
+| fuel tanks 0, 1, 2 | launcher: stage 1, stage 2, the fairing: 1 while attached |
+| engines 0, 1, 2, rpm | launcher: thrust of stage 1, stage 2 and the kick stage [kN]: each plume shows while its engine burns |
+| engine 3, exhaust-gas temperature | launcher: the CG station [m from the nose] |
+| surface positions (elevator, trim tab, flaps, ailerons, rudder) | spaceplane: the upper and lower body flaps, the elevons and the rudder, in degrees |
+| gear position, weight on wheels | spaceplane: the landing gear |
+
+The CG needs the extra field because FlightGear places a model by its origin, and JSBSim's position is the CG's.
+In a launcher the CG travels: from 10 m behind the nose at lift-off to near the kick stage at orbit. The model is
+drawn from the nose and slid by the CG station every frame (a `translate` animation), so the vehicle sits where
+JSBSim says while its parts come and go.
+
+### 20.2 Places
+
+**The pad is real.** Launch Complex 1 at Mahia, New Zealand (fly.py's `PAD`): the log's latitude and longitude are
+used as they are. `--pad-dh` raises the launch if FlightGear's terrain at the pad differs from the 30 m the
+simulation assumes.
+
+**The runway is moved onto a real one.** launchsim's runway (land.py) is a generic 2.5 km strip at 31.0° S,
+136.8° E, heading 000°, at sea level: a sensible spot for a return site, in the South Australian desert, but in
+FlightGear's scenery just ground. 17 km to the south is a real runway of the same kind: **Woomera's 18/36**,
+2372 m by 45 m, 006° true, 548 ft at the 36 threshold (from the public OurAirports data). The replay places
+launchsim's runway frame on runway 36: within 50 km of it, moved and turned by 6°; beyond 300 km only moved (17 km
+makes no visible difference to an entry from orbit); in between, blended. The logged touchdown lands 164 m past
+the threshold of Woomera's 36, 0.08 m off its centreline. As in autoland, only the picture moves; the flight is
+what was logged.
+
+### 20.3 Running it
+
+On the simulation side:
+
+```bash
+python3 lv/fg_models.py                                                        # the model package (also in the repo: fg/LaunchSim)
+PYTHONPATH=.pylib python3 lv/fly.py --alt 400 --incl 45 --replay --out results/replay_launch    # the launch
+PYTHONPATH=.pylib python3 lv/sp_mission.py --replay --out results/replay_ret                    # the return
+python3 lv/fg_replay.py results/replay_launch/replay.npz results/replay_ret/replay.npz          # both, in order
+python3 lv/fg_replay.py results/replay_ret/replay.npz --start 4800    # the last nine minutes: TAEM, approach, landing
+python3 lv/fg_replay.py results/replay_ret/replay.npz --start 2700 --speed 4                     # entry, 4x
+```
+
+On FlightGear's side (here on the Mac host; the VM reaches it at 10.211.55.2, Parallels' default host address,
+the replay's default; `FG_HOST` or `--host` changes it), copy `fg/LaunchSim` into a folder and start FlightGear
+with (in the launcher: Settings, Additional settings):
+
+```
+--aircraft=LaunchSim --fg-aircraft=<the folder holding LaunchSim/> --fdm=null
+--native-fdm=socket,in,30,,5500,udp --lat=-31.156 --lon=136.811 --altitude=3000
+--timeofday=noon --disable-real-weather-fetch
+```
+
+The chase view (`v` cycles the views) is set 30 m behind the vehicle; `x` and `X` zoom, which the 2 m spaceplane
+needs. The replay holds the first frame for 8 s at each log's start while FlightGear loads the scenery around it.
+
+### 20.4 Limits
+
+- **FlightGear is a flight simulator.** It draws the Earth from orbit acceptably, but at 7 km/s scenery tiles load
+  slower than the ground passes underneath, so the entry may show gaps at first, especially when replayed
+  faster; low and slow (the last part of the entry, TAEM, the landing, the launch's first minutes) look best.
+  For the global view (the whole orbit, the ground track, the entry seen from afar), the Cesium-based viewer planned
+  for later is the better tool; the replay logs are its input too.
+- **One vehicle at a time.** Separated stages, the fairing halves and the spent kick stage simply disappear: the
+  native-FDM stream carries one vehicle. Showing them tumble away would need FlightGear's multiplayer or AI objects,
+  fed with their own trajectories (which launchsim does not compute yet).
+- **The plumes are simple cones** with a fixed shape: a real plume widens enormously with altitude as the outside
+  pressure drops.

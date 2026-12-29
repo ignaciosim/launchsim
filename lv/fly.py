@@ -507,6 +507,8 @@ def main():
 	ap.add_argument("--tmax", type=float, default=12000.0)
 	ap.add_argument("--payload", type=float, default=None, help="payload mass [kg] (default: the model's 150 kg)")
 	ap.add_argument("--rec", type=float, default=0.5, help="CSV record interval [s]")
+	ap.add_argument("--replay", action="store_true", help="also write replay.npz: position, attitude and stages at 30 Hz for "
+	                                                      "3D viewers (lv/replay.py, lv/fg_replay.py; README chapter 20)")
 	ap.add_argument("--struct", choices=("rigid", "slosh", "bending", "both"), default="rigid",
 	                help="structural dynamics added to the rigid vehicle (lv/flex.py, README 4.12)")
 	ap.add_argument("--EI", type=float, default=1.4e8, help="bending stiffness of the stack [N m2]")
@@ -541,6 +543,9 @@ def main():
 		fd = IMU[a.imu]["fd"]
 		fsw.p.fd_thr_g[:], fsw.p.fd_thr_a[:] = fd["g"], fd["a"]
 	plant = Plant(a.payload)
+	if a.replay:
+		import replay
+		plant.f = replay.Recorder(plant.f, "launcher")
 	if a.struct != "rigid":
 		plant.struct = Structure(bending=a.struct in ("bending", "both"), slosh=a.struct in ("slosh", "both"),
 		                         EI=a.EI, zeta_s=a.slosh_zeta, zeta_b=a.bend_zeta)
@@ -653,6 +658,8 @@ def main():
 		if t >= a.tmax or (t_cut is not None and t >= t_cut + a.coast):
 			break
 	os.makedirs(a.out, exist_ok=True)
+	if a.replay:
+		print("replay: %d frames -> %s" % (plant.f.save(os.path.join(a.out, "replay.npz")), os.path.join(a.out, "replay.npz")))
 	path = os.path.join(a.out, "trajectory.csv")
 	with open(path, "w", newline="") as fh:
 		w = csv.writer(fh)
