@@ -416,9 +416,124 @@ that matters.
 
 ### 4.5 Reaction jets
 
-Three `external_reactions` moments, one about each body axis: `rcs_roll`, `rcs_pitch`, `rcs_yaw`. They are pure
-moments with no translation. The flight software asks for a moment in N·m with a limit of ±50 N·m, and the harness
-applies it directly. This idealizes real thrusters, which fire on/off pulses.
+**What the simulation does.** Three `external_reactions` moments, one about each body axis: `rcs_roll`,
+`rcs_pitch`, `rcs_yaw`. They are pure moments with no translation. The flight software asks for a moment in N·m
+with a limit of ±50 N·m, and the harness applies it directly. This idealizes real thrusters, which sit at
+particular places, push in particular directions, and fire on/off pulses.
+
+**What real jets would look like.** The rest of this section designs the jets those moments stand for, and shows
+how such a design is reached. The numbers come from the vehicle model and the reference flight.
+
+#### Where the jets are needed
+
+A reaction-control system (RCS) steers wherever the main engine can't:
+
+| Phase | Who steers pitch and yaw | Who steers roll | Jet moment used in the reference flight |
+|---|---|---|---|
+| Stage 1 (0–154 s) | Engine gimbal | Jets in launchsim (see below) | Roll up to 3.7 N·m |
+| Staging gap (3 s) | **Jets**: no engine is burning | Jets | Pitch saturates the 50 N·m limit (the stage-1 → stage-2 attitude blend) |
+| Stage 2 (157–432 s) | Engine gimbal | Jets | Roll under 0.1 N·m |
+| Coast (44 min) | **Jets** | Jets | Pitch up to 5.7 N·m (following the orbit as it curves) |
+| Kick burn (2 min) | **Jets**: the kick engine is fixed | Jets | Pitch up to 3.8 N·m |
+
+The vehicle the jets turn changes a thousandfold through the flight (from JSBSim's mass model):
+
+| Configuration | Mass | CG (from the nose) | Roll inertia | Pitch/yaw inertia |
+|---|---|---|---|---|
+| Lift-off | 12 860 kg | 9.61 m | 465 kg·m² | 174 800 kg·m² |
+| Stage 2 at ignition | 2 660 kg | 3.86 m | 123 kg·m² | 2 160 kg·m² |
+| Stage 2 at cutoff | 460 kg | 3.20 m | 105 kg·m² | 930 kg·m² |
+| Kick stage + payload, full | 210 kg | 1.90 m | 15 kg·m² | 88 kg·m² |
+| Kick stage + payload, empty | 190 kg | 1.83 m | 15 kg·m² | 77 kg·m² |
+
+So a launcher like this carries **two jet sets**: a larger one on stage 2 for the staging gap and roll in powered
+flight, and a small one on the kick stage for the coast and the kick burn. On stage 1, a cluster of engines rolls
+the vehicle by gimballing its outer engines in opposite directions. Launchsim models stage 1 as one engine, so the
+same pure roll moment stands in.
+
+#### How the layout and the jet size are chosen
+
+```
+ 1 requirements        2 moment budget         3 geometry               4 jet size           5 checks
+ which axes, which  ─► M = I·α + disturbance ─► longest lever arms,   ─► F = M / (2·arm),  ─► impulse bit and
+ phases, how fast      × margin, per phase      couples, plumes away     pulse length          limit cycle; one-jet-
+ (slew, settling),     (inertia table above)    from payload, sensors                          out redundancy;
+ disturbances                                   and structure                                  propellant budget
+```
+
+The process for the kick-stage set:
+1. **Requirements.** Three axes, coast and kick burn. Turn at up to 2°/s (the flight software's limit), and settle
+   well within the 10–20 s attitude manoeuvres of the coast. Hold the burn against the kick engine's
+   misalignment: a 2 mm offset and 0.1° tilt of its 150 N thrust, 1 m behind the CG, make about 0.6 N·m.
+2. **Moment budget.** The full stack has 88 kg·m² in pitch. An angular acceleration of 5°/s² (2°/s reached in
+   0.4 s) needs 7.7 N·m. Plus the 0.6 N·m disturbance, with margin, that's about 10 N·m. Roll needs less: 15 kg·m²
+   and the same acceleration take 1.3 N·m.
+3. **Geometry.** A jet's moment is its force times its lever arm, so the jets go where the arms are longest:
+   - *Pitch and yaw:* as far from the CG as possible along the vehicle. The payload fills the front, so the jets go
+     on the kick stage's aft ring, 3.1 m from the nose: an arm of **L = 1.2 m** from the full stack's CG (1.27 m
+     empty; the arm changes as the CG moves).
+   - *Roll:* as far from the axis as possible, at the skin: **R = 0.6 m**.
+   - *Facing:* every jet fires tangentially to the skin, along the vehicle's y or z axis. Fired in pairs, the jets
+     make **couples**: two equal and opposite forces whose moment needs no net force, so the stage turns without
+     being pushed off its path.
+   - *Plumes:* none points forward, so no exhaust reaches the payload, the star trackers (which look along −z and
+     +y, 6.4) or the separation plane.
+4. **Jet size.** Two jets fire together for pitch or yaw: 2·L·F = 10 N·m gives F ≈ 4 N, rounded up to **5 N**
+   (12 N·m). The same jets give 2·R·F = 6 N·m in roll, more than needed.
+5. **Checks.**
+   - *Impulse bit and limit cycle.* A jet can't fire for less than its minimum pulse, about 10–20 ms. A pair
+     fired for 20 ms changes the stage's rate by 2·5 N·0.02 s·1.2 m / 88 kg·m² = 0.16°/s. Attitude hold then
+     becomes a **limit cycle**: the stage drifts across a deadband, a pulse turns it back, and so on. Finer
+     pointing needs shorter pulses or smaller jets. That trade often leads to two jet sizes on one stage.
+   - *One jet out.* With four pods of two, each axis has a second way to be controlled (below). This is the
+     actuator side of the redundancy that 6.9 applies to sensors.
+   - *Propellant.* The reference flight's coast, kick burn and first minute in orbit use about 95 N·m·s of jet
+     moment. Over the arms, that's about 80 N·s of jet impulse. Cold nitrogen (specific impulse about 70 s) needs
+     0.12 kg for it; hydrazine (about 220 s) needs 0.04 kg. Real budgets multiply this several times: pulsing
+     wastes impulse that the simulation's ideal moment doesn't, and a real mission adds payload deployment and a
+     collision-avoidance manoeuvre. That still makes a kilogram or two against the kick stage's 20 kg of main
+     propellant.
+
+![Reaction-jet layout](docs/sketch_rcs_layout.png)
+
+*The kick-stage jet set: four pods at 90° on the aft ring, two 5 N jets each, all firing tangentially. The blue
+cones are the exhaust plumes, so each jet pushes the opposite way. Pitch and yaw act about the CG (dot), 1.2 m
+ahead of the ring. Roll acts at the 0.6 m ring radius.*
+
+| Jet | Pod | Push direction | Moment from one jet (roll, pitch, yaw), in units of F |
+|---|---|---|---|
+| J1 | +y | +z | (+R, +L, 0) |
+| J2 | +y | −z | (−R, −L, 0) |
+| J3 | −y | +z | (−R, +L, 0) |
+| J4 | −y | −z | (+R, −L, 0) |
+| J5 | +z | +y | (−R, 0, −L) |
+| J6 | +z | −y | (+R, 0, +L) |
+| J7 | −z | +y | (+R, 0, −L) |
+| J8 | −z | −y | (−R, 0, +L) |
+
+Firing pairs:
+- **Roll:** J1 + J4 or J6 + J7 for +roll; J2 + J3 or J5 + J8 for −roll. These are pure couples: the forces cancel.
+- **Pitch:** J1 + J3 for +pitch, J2 + J4 for −pitch.
+- **Yaw:** J6 + J8 for +yaw, J5 + J7 for −yaw.
+- Pitch and yaw pairs push the stage sideways too (10 N). Over a coast of corrections it adds a few cm/s, which
+  guidance absorbs. A layout with forward pods would make pure couples for pitch and yaw as well, but the front
+  of the kick stage belongs to the payload.
+
+![Which jets fire for each axis](docs/sketch_rcs_firing.png)
+
+*Which jets fire for +roll, +pitch and +yaw, and the moment they make (orange, drawn at the CG).*
+
+**The stage-2 set**, by the same process:
+- *Requirement:* the staging gap, where the flight software asks for its full 50 N·m to turn the 2.6 t upper stack
+  (2 160 kg·m²: 1.3°/s² of angular acceleration), and roll in powered flight.
+- *Geometry:* the stage's aft skirt, 5.9 m from the nose, about 2.0 m behind the CG. These jets sit inside the
+  interstage until stage separation, which is exactly when they're first needed.
+- *Size:* 2·2.0 m·F = 50 N·m gives F = 12.5 N; 15 N jets, again 8 of them in 4 pods.
+
+**What modelling real jets would add.** The idealized moments hide what makes RCS an avionics subject:
+pulse-width modulation (turning a requested moment into on/off pulses), minimum impulse bits, the limit cycle,
+jets that fail closed or stuck open (an FDIR case: detect a jet firing when it shouldn't, isolate its valve), and the
+propellant actually used. That is a natural next step for launchsim.
 
 ---
 
@@ -1352,6 +1467,7 @@ What the table teaches:
 | Area | Status | Next |
 |---|---|---|
 | Navigation | Done (step 5): IMU and star tracker as units, sensor processing, stellar-inertial Kalman filter, coast mode | GNSS receiver (position and velocity: fixes the orbit's energy); IMU lever arm and vibration; tracker blinding studies across launch times (`--utc`) |
+| Reaction jets | Ideal moments, ±50 N·m per axis (the jet layout of 4.5 is a design, not modelled) | Individual jets at their places (4.5): pulse-width modulation, minimum impulse bit, limit cycle, propellant use, jet failures (stuck open, failed closed) and their FDIR |
 | Avionics architecture | Done (step 6): three IMUs, two trackers, fault injection, FDIR with event log | Arbitration of two disagreeing IMUs by the trackers (isolate, not only degrade); skewed-axis IMU sets; faults in the flight computer and the data bus; a data-bus model with timing and message loss; FDIR for the actuators (engine gimbals, jets) |
 | Throttling | Done (step 4): 4.5 g cap, 30 kPa max-q limiter | Throttle response lag and dispersion; deep-throttle limit from real data |
 | Robustness | Done (step 4): propellant guard, graceful under-performance | Choose what to sacrifice when short (e.g. keep perigee, give up apogee), abort modes |

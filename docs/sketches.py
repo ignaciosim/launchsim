@@ -5,6 +5,8 @@
 1. sketch_avionics.png   the vehicle, its body axes, the three IMUs (case axes) and the two star trackers
 2. sketch_mission.png    Earth, pad, ascent, transfer orbit, kick burn, final orbit (from a flown trajectory.csv)
 3. sketch_trackers.png   the coast attitude, the trackers' lines of sight and their Sun and Earth exclusion cones
+4. sketch_rcs_layout.png the kick stage's reaction jets: pods, facing, lever arms
+5. sketch_rcs_firing.png which jets fire for +roll, +pitch, +yaw, and the moment they make
 
 The geometry follows the flight software's defaults (mountings C_bc, C_bt; roll law of 5.4; 97.4 deg orbit).
 """
@@ -266,10 +268,108 @@ def sketch_trackers(path, h_km=480.0):
     plt.close(fig)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Reaction jets on the kick stage: 4 pods at 90 deg on the aft ring, 2 jets each, firing tangentially.
+# Lengths from the nose (m): payload 1.0-2.0, kick stage 2.0-3.2, ring at 3.1; CG of the full stack 1.90 m.
+X_CG, X_RING, R_KS = 1.90, 3.10, 0.60
+# pod position (body y, z) and the jets' force directions (body); the nozzle points the other way
+JETS = [("J1", (R_KS, 0), (0, 0, 1)), ("J2", (R_KS, 0), (0, 0, -1)),
+        ("J3", (-R_KS, 0), (0, 0, 1)), ("J4", (-R_KS, 0), (0, 0, -1)),
+        ("J5", (0, R_KS), (0, 1, 0)), ("J6", (0, R_KS), (0, -1, 0)),
+        ("J7", (0, -R_KS), (0, 1, 0)), ("J8", (0, -R_KS), (0, -1, 0))]
+FIRE = {"+roll": ("J1", "J4"), "+pitch": ("J1", "J3"), "+yaw": ("J6", "J8")}
+
+
+def _ks_frame():
+    B = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])   # body x up the page
+    h = lambda x_from_nose: 3.0 - x_from_nose
+    return B, h
+
+
+def _draw_kick_stack(ax, B, h):
+    cylinder(ax, h(2.0), h(1.0), 0.45, STRUCT, 0.10)                     # payload (envelope)
+    cylinder(ax, h(3.2), h(2.0), R_KS, STRUCT, 0.22)                      # kick stage
+    th = np.linspace(0, 2 * np.pi, 61)
+    ax.plot(R_KS * np.cos(th), R_KS * np.sin(th), np.full_like(th, h(X_RING)), color=INK2, lw=1.0, ls="--")
+    cone(ax, np.array([0.0, 0.0, h(3.2)]), B @ np.array([-1.0, 0, 0]), math.radians(22), 0.32, STRUCT, 0.35)   # kick engine bell
+
+
+def _jet(ax, B, h, name, yz, f, active=True, label=True):
+    p = np.array([0.0, 0.0, h(X_RING)]) + B @ np.array([0.0, yz[0], yz[1]])
+    d = B @ np.array(f, float)
+    col = BLUE if active else STRUCT
+    ax.scatter(*p, color=INK if active else STRUCT, s=18, depthshade=False)
+    cone(ax, p, -d, math.radians(14), 0.32 if active else 0.12, col, 0.45 if active else 0.25)   # exhaust plume
+    if label:
+        q = p + 0.16 * d + B @ np.array([0.0, 0.10 * np.sign(yz[0] or 0), 0.10 * np.sign(yz[1] or 0)])
+        ax.text(*q, name, color=INK if active else INK2, fontsize=8.5, ha="center", va="center")
+
+
+def sketch_rcs_layout(path):
+    B, h = _ks_frame()
+    fig = plt.figure(figsize=(10, 9.5))
+    ax = fig.add_subplot(projection="3d")
+    setup(ax, 1.25, 20, -52, c=(0.0, 0.0, h(2.45)))
+    _draw_kick_stack(ax, B, h)
+    for name, yz, f in JETS:
+        _jet(ax, B, h, name, yz, f)
+    cg = np.array([0.0, 0.0, h(X_CG)])
+    ax.scatter(*cg, color=INK, s=60, marker="o", depthshade=False)
+    ax.text(*(cg + np.array([-0.08, 0, 0.05])), "CG (full)  ", color=INK, fontsize=9.5, ha="right")
+    # lever arms: L along the axis (CG to the ring), R = ring radius
+    ax.plot([0, 0], [0, 0], [h(X_CG), h(X_RING)], color=INK, lw=1.0, ls=":")
+    ax.text(0.04, 0, 0.5 * (h(X_CG) + h(X_RING)), "  L = 1.2 m\n  (pitch, yaw arm)", color=INK, fontsize=9, ha="left")
+    pr = np.array([0.0, 0.0, h(X_RING)])
+    ax.plot([pr[0], pr[0] + R_KS], [0, 0], [pr[2], pr[2]], color=INK, lw=1.0, ls=":")
+    ax.text(0.72, 0, pr[2] - 0.12, "  R = 0.6 m\n  (roll arm, ring radius)", color=INK, fontsize=9, ha="left")
+    for v, name in (((1, 0, 0), "body x"), ((0, 1, 0), "body y"), ((0, 0, 1), "body z")):
+        arrow(ax, np.array([0.0, 0.0, h(1.35)]), (0.45 if v[0] else 0.55) * (B @ np.array(v, float)), INK2, name, lw=1.2, fs=9)
+    ax.text(-0.5, 0.0, h(1.25), "payload  ", color=INK2, fontsize=9, ha="right")
+    ax.text(-0.62, 0.0, h(2.5), "kick stage  ", color=INK2, fontsize=9, ha="right")
+    ax.set_title("Kick-stage reaction jets: four pods at 90° on the aft ring, two jets each (8 x 5 N), all firing\n"
+                 "tangentially; the blue cones are the exhaust plumes, so each jet pushes the opposite way",
+                 color=INK, fontsize=10.5, pad=0)
+    fig.savefig(path, dpi=130, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+
+
+def sketch_rcs_firing(path):
+    B, h = _ks_frame()
+    fig = plt.figure(figsize=(15, 7))
+    for i, (axis_name, on) in enumerate(FIRE.items()):
+        ax = fig.add_subplot(1, 3, i + 1, projection="3d")
+        setup(ax, 0.72, 22, -52, c=(0.0, 0.0, h(2.55)))
+        _draw_kick_stack(ax, B, h)
+        for name, yz, f in JETS:
+            _jet(ax, B, h, name, yz, f, active=name in on, label=name in on)
+        # resulting moment: sum of r x F over the firing jets (body), drawn at the CG
+        m = np.zeros(3)
+        for name, yz, f in JETS:
+            if name in on:
+                r = np.array([-(X_RING - X_CG), yz[0], yz[1]])
+                m += np.cross(r, f)
+        cg = np.array([0.0, 0.0, h(X_CG)])
+        ax.scatter(*cg, color=INK, s=40, depthshade=False)
+        arrow(ax, cg, 0.5 * (B @ (m / np.linalg.norm(m))), ORANGE, None, lw=2.6)
+        trans = sum(np.array(f, float) for name, yz, f in JETS if name in on)
+        txt = {"+roll": "J1 + J4: a pure couple 2RF = 6 N·m,\nno net force",
+               "+pitch": "J1 + J3: 2LF = 12 N·m, plus a\n10 N push along +z (a small Δv)",
+               "+yaw": "J6 + J8: 2LF = 12 N·m, plus a\n10 N push along −y"}[axis_name]
+        ax.set_title("%s moment (orange, at the CG)\n%s" % (axis_name, txt), color=INK, fontsize=10, pad=0)
+        _ = trans
+    fig.suptitle("Which jets fire for each axis (the opposite sign uses the other jet of each pod). Roll can also use "
+                 "J6 + J7: every axis keeps\na way to be controlled after any single jet fails, which is what the "
+                 "layout is chosen for", color=INK, fontsize=10.5, y=1.02)
+    fig.savefig(path, dpi=120, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     csv_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "results", "electron", "trajectory.csv")
     sketch_avionics(os.path.join(HERE, "sketch_avionics.png"))
     sketch_trackers(os.path.join(HERE, "sketch_trackers.png"))
+    sketch_rcs_layout(os.path.join(HERE, "sketch_rcs_layout.png"))
+    sketch_rcs_firing(os.path.join(HERE, "sketch_rcs_firing.png"))
     if os.path.exists(csv_path):
         sketch_mission(os.path.join(HERE, "sketch_mission.png"), csv_path)
     else:
