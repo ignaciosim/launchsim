@@ -174,10 +174,12 @@ def hac_range(p, side, x, y):
 
 
 def run(out=None, x0=None, y0=None, heading=None, dh=0.0, dm=0.0, wind_head=0.0, wind_cross=0.0, t_max=1200.0, quiet=False,
-        fsw_set=None, bearing=150.0, dr=0.0):
+        fsw_set=None, bearing=150.0, dr=0.0, prop=None):
 	rw = land.Runway()
 	fsw = LandingSoftware()
 	fsw.load_vehicle(sp)
+	if prop is not None:                              # lighter: orbital-engine propellant burnt (prop kg left)
+		fsw.p.mass = sp.MASS - sp.OMS_PROP + prop
 	fsw.set(taem=1.0)
 	if fsw_set:
 		fsw.set(**fsw_set)
@@ -212,7 +214,7 @@ def run(out=None, x0=None, y0=None, heading=None, dh=0.0, dm=0.0, wind_head=0.0,
 		print("TAEM interface: x %.1f km, y %.1f km, h %.1f km, Mach %.2f, qbar %.1f kPa, alpha %.1f deg, heading %.0f deg; "
 		      "reference range %.1f km" % (x0 / 1e3, y0 / 1e3, h0 / 1e3, M0 + dm, q0 / 1e3, a0, heading, st["range"] / 1e3))
 	surf0 = {"wfl": de0, "wfr": de0, "bfll": sb0, "bflr": sb0, "bful": -sb0, "bfur": -sb0}
-	A, ev = land.simulate(fsw, ic, surf0, wnd, t_max, quiet, rw, log_every=6)
+	A, ev = land.simulate(fsw, ic, surf0, wnd, t_max, quiet, rw, log_every=6, prop=prop)
 	res = summary(A, ev)
 	res["start"] = {"x": x0, "y": y0, "h": h0, "mach": M0 + dm, "heading": heading}
 	if out:

@@ -75,11 +75,16 @@ COLS = ["t", "x", "y", "h", "vx", "vy", "hdot", "vtas", "veas", "alpha", "beta",
         "steer", "gear", "wow_main", "wow_nose", "alloc_sat", "nz", "tail", "mach", "qbar", "rtg", "e_ref", "e_err", "alpha_cmd", "n_cmd"]
 
 
-def simulate(fsw, ic, surf0, wind=(0.0, 0.0), t_max=200.0, quiet=False, rw=None, log_every=1):
+def simulate(fsw, ic, surf0, wind=(0.0, 0.0), t_max=200.0, quiet=False, rw=None, log_every=1, prop=None):
 	"""JSBSim flies the spaceplane from the initial conditions ic (initial_state), the flight software flies JSBSim,
-	until the stop, a crash or t_max. surf0: initial surface positions [deg] by name. Returns rows, events."""
-	rw = rw or Runway()
-	hd = math.radians(rw.rw["heading"])
+	until the stop, a crash or t_max. surf0: initial surface positions [deg] by name. prop: orbital-engine propellant
+	left [kg] (None: full tanks, 28.5 kg). Returns rows, events."""
+	f = make_plant(ic, surf0, wind, prop)
+	return fly(f, fsw, 0.0, t_max, quiet, rw, log_every)
+
+
+def make_plant(ic, surf0, wind=(0.0, 0.0), prop=None):
+	"""JSBSim with the spaceplane at the initial conditions ic, surfaces at surf0, in a steady wind; one step run"""
 	f = jsbsim.FGFDMExec(root_dir=sp.ROOT)
 	f.set_debug_level(0)
 	f.set_aircraft_path("aircraft")
@@ -89,6 +94,9 @@ def simulate(fsw, ic, surf0, wind=(0.0, 0.0), t_max=200.0, quiet=False, rw=None,
 	f.set_dt(1.0 / HZ)
 	for k, x in ic.items():
 		f[k] = x
+	if prop is not None:
+		for k in (0, 1):
+			f["propulsion/tank[%d]/contents-lbs" % k] = prop / 2 / 0.45359237
 	for s_ in sp.SURF:
 		f["fcs/%s-cmd-deg" % s_] = surf0.get(s_, 0.0)
 	f["gear/gear-cmd-norm"] = 0.0
@@ -103,10 +111,17 @@ def simulate(fsw, ic, surf0, wind=(0.0, 0.0), t_max=200.0, quiet=False, rw=None,
 	f["simulation/integrator/rate/rotational"] = 4
 	f["simulation/integrator/position/rotational"] = 4
 	f.run()                                           # one step so the air data reflect the wind before the first FSW cycle
+	return f
+
+
+def fly(f, fsw, t0=0.0, t_max=200.0, quiet=False, rw=None, log_every=1):
+	"""the landing flight software (TAEM onwards) flies the plant f from time t0 to the stop, a crash or t0 + t_max"""
+	rw = rw or Runway()
+	hd = math.radians(rw.rw["heading"])
 	rows, ev = [], {}
 	mode_prev, k_fsw = -1, 0
 	for i in range(int(t_max * HZ)):
-		t = i / HZ
+		t = t0 + i / HZ
 		if i % FSW_DIV == 0:
 			s = fsw.s
 			pos = rw.to_rw(f["position/lat-geod-deg"], f["position/long-gc-deg"], f["position/h-agl-ft"] * FT + rw.rw["elev"])

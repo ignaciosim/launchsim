@@ -593,11 +593,15 @@ def aero_xml():
 	tot = lambda n: _sum(_prod(_sum(_v(1), _prod(_v(-1), _p("sp/w-hyp"))), _p("sp/sub-" + n)), _prod(_p("sp/w-hyp"), _p("sp/hyp-" + n)))
 	qs = _p("aero/qbar-psf") + " " + _p("metrics/Sw-sqft")
 	axes = []
+	# dispersion factors (fcs_xml sets them to neutral): sp/rho-k scales the density, sp/k-cx and sp/k-cz the axial and
+	# normal force, sp/dcm adds a pitching-moment coefficient (a CG or trim uncertainty)
+	kx = {"X": " " + _p("sp/k-cx"), "Z": " " + _p("sp/k-cz")}
 	for ax, n, ref in (("X", "cx", ""), ("Y", "cy", ""), ("Z", "cz", ""), ("ROLL", "cl", "metrics/bw-ft"),
 	                   ("PITCH", "cm", "metrics/cbarw-ft"), ("YAW", "cnn", "metrics/bw-ft")):
 		r = (" " + _p(ref)) if ref else ""
-		axes.append('    <axis name="%s"> <function name="sp/%s"> <product> %s%s %s </product> </function> </axis>'
-		            % (ax, "f-" + n, qs, r, tot(n)))
+		c = _sum(tot(n), _p("sp/dcm")) if n == "cm" else tot(n)
+		axes.append('    <axis name="%s"> <function name="sp/%s"> <product> %s %s%s%s %s </product> </function> </axis>'
+		            % (ax, "f-" + n, qs, _p("sp/rho-k"), kx.get(ax, ""), r, c))
 	return "  <aerodynamics>\n%s\n%s\n  </aerodynamics>\n" % ("\n".join(f), "\n".join(axes))
 
 
@@ -607,7 +611,9 @@ def fcs_xml():
 		lo, hi = SURF_LIM[s]
 		acts.append('''      <actuator name="fcs/%s-act"> <input>fcs/%s-cmd-deg</input> <lag>%.1f</lag> <rate_limit>%.1f</rate_limit>
         <clipto> <min>%.1f</min> <max>%.1f</max> </clipto> <output>fcs/%s-pos-deg</output> </actuator>''' % (s, s, ACT["lag"], ACT["rate"], lo, hi, s))
-	decl = "\n".join('    <property value="0">fcs/%s-cmd-deg</property>' % s for s in SURF)
+	decl = "\n".join(['    <property value="0">fcs/%s-cmd-deg</property>' % s for s in SURF] +
+	                 ['    <property value="1">sp/rho-k</property>', '    <property value="1">sp/k-cx</property>',
+	                  '    <property value="1">sp/k-cz</property>', '    <property value="0">sp/dcm</property>'])
 	return '''  <flight_control name="spaceplane">
 %s
     <channel name="surfaces">
@@ -643,6 +649,18 @@ def gear_xml():
       <spring_coeff unit="N/M"> 100000 </spring_coeff> <damping_coeff unit="N/M/SEC"> 10000 </damping_coeff>
     </contact>''' % (name, x, z))
 	return "  <ground_reactions>\n%s\n  </ground_reactions>\n" % "\n".join(out)
+
+
+def rcs_xml():
+	"""the 12 reaction jets as external forces: the harness sets external_reactions/rcs_NAME/magnitude [lbf]"""
+	xs = []
+	for name, pos, f in RCS_JETS:
+		d = (-f[0], f[1], -f[2])                  # structural -> body axes
+		xs.append('''    <force name="rcs_%s" frame="BODY">
+      <location unit="M"> <x>%.4f</x> <y>%.4f</y> <z>%.4f</z> </location>
+      <direction> <x>%.4f</x> <y>%.4f</y> <z>%.4f</z> </direction>
+    </force>''' % (name.replace("-", ""), pos[0], pos[1], pos[2], *d))
+	return "  <external_reactions>\n%s\n  </external_reactions>\n" % "\n".join(xs)
 
 
 def make_xml(path=os.path.join(ROOT, "aircraft", "spaceplane", "spaceplane.xml")):
@@ -685,10 +703,10 @@ def make_xml(path=os.path.join(ROOT, "aircraft", "spaceplane", "spaceplane.xml")
       <capacity unit="KG"> %.2f </capacity> <contents unit="KG"> %.2f </contents>
     </tank>
   </propulsion>
-%s%s</fdm_config>
+%s%s%s</fdm_config>
 ''' % (S_REF, B_REF, C_REF, X_REF, Z_CG, I_SP[0], I_SP[1], I_SP[2], dry, X_CG, Z_CG, gear_xml(),
 	       LENGTH, Z_CG, X_CG, Z_CG, OMS_PROP / 2, OMS_PROP / 2, X_CG, Z_CG, OMS_PROP / 2, OMS_PROP / 2,
-	       fcs_xml(), aero_xml())
+	       fcs_xml(), aero_xml(), rcs_xml())
 	os.makedirs(os.path.dirname(path), exist_ok=True)
 	open(path, "w").write(txt)
 	return path

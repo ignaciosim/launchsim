@@ -1,0 +1,93 @@
+/* sp_ent.h -- the spaceplane's hypersonic entry flight software (step 13): from entry interface (~120 km, ~7.5 km/s)
+ * to the TAEM interface (760 m/s Earth-relative, about Mach 2.5, ~29 km), where sp_alg.c takes over.
+ * C99, no dependency on the simulator.
+ *
+ * Guidance (the Space Shuttle's scheme, simplified; ~1 Hz):
+ *   PRE    pre-entry: wings level, alpha held, until the first pull-up is over (drag > d_pre and hdot > hdot_pre)
+ *   GLIDE  drag tracking: a reference drag profile against speed (capped by the nose heating rate and the load
+ *          factor; an equilibrium glide at a nominal bank sig0, then constant drag d_c), scaled by one factor k
+ *          solved each cycle so the predicted range (integral of V dV / D) equals the range to go
+ *   TRANS  transition (below v_tr): drag linear in kinetic energy down to the TAEM interface's drag, solved
+ *          each cycle from the range to go
+ *   the drag error and the sink rate give the vertical L/D needed; bank magnitude = acos(that / measured L/D);
+ *   bank sign: reversals keep the heading error to the target inside a deadband that widens as speed drops
+ *   alpha: a profile against speed (I-load)
+ * Control (60 Hz):
+ *   rate command: bank about the velocity vector, alpha through pitch rate, sideslip through yaw rate, plus the
+ *   velocity vector's own turn rate; moment demand from the rate errors x inertia
+ *   allocation: each axis blends from the reaction jets to the surfaces with dynamic pressure (estimated from the
+ *   measured drag): roll at q_roll, pitch at q_pitch; yaw stays on the jets (the rudder is in the body's shadow at
+ *   these angles of attack), which also cancel the ailerons' adverse yaw. Pitch trim: elevons and lower body flaps
+ *   scheduled with alpha. Jets: a jet-select table per axis and sense, minimum impulse bit, sigma-delta modulation.
+ * Navigation is an input (truth in this step): position, Earth-relative velocity, attitude, rates, specific force.
+ * No air data are used: above Mach 5 there are none (13.6). alpha, beta and bank come from the inertial velocity and
+ * the attitude (no wind aloft), dynamic pressure from the drag.
+ */
+#ifndef SP_ENT_H
+#define SP_ENT_H
+
+#define SE_N_V 16      /* I-load tables against Earth-relative speed */
+#define SE_N_A 11      /* onboard hypersonic aerodynamic tables: alpha 10, 12, ... 30 deg */
+#define SE_N_JET 12
+#define SE_N_SURF 7    /* wfl wfr bful bfur bfll bflr rud [deg], as sp_alg.h */
+
+enum { SE_PRE, SE_GLIDE, SE_TRANS, SE_DONE };
+
+typedef struct {
+	double t;
+	double lat, lon, h;        /* geodetic latitude, longitude [rad], height [m] */
+	double v_ned[3];           /* Earth-relative velocity, north east down [m/s] */
+	double phi, theta, psi;    /* attitude, NED Euler angles [rad] */
+	double w[3];               /* body rates p, q, r [rad/s] */
+	double f_b[3];             /* specific force, body axes [m/s^2] (accelerometers) */
+} SeSensors;
+
+typedef struct {
+	double surf[SE_N_SURF];
+	double jet_on[SE_N_JET];   /* on-time within this cycle [s] */
+	int mode, reversals;
+	double alpha, beta, sigma; /* navigation-derived [rad] */
+	double alpha_cmd, sigma_cmd;
+	double v, gam, hdot, drag, lift, qbar, heat;   /* [m/s], [rad], [m/s], [m/s^2], [m/s^2], estimated [Pa], [W/m^2] */
+	double d_ref, hdot_ref, ld_cmd, k_range, range, dpsi;
+	double tau[3];             /* moment demand [N m] */
+	double w_roll, w_pitch;    /* surface share of roll and pitch */
+	double jet_imp;            /* jet impulse since the start [N s] */
+} SeCommands;
+
+typedef struct {
+	double mass, ixx, iyy, izz, sref, bref, cref;
+	double jet_f;                          /* thrust per jet [N] */
+	double jet_m[SE_N_JET][3];             /* moment of each jet about the CG, body axes [N m] */
+	/* target: the runway and the TAEM interface */
+	double rw_lat, rw_lon, rw_hdg;         /* [rad] */
+	double x_hx;                           /* the HAC exit, on the extended centreline [m] (negative: before the threshold) */
+	double r_taem;                         /* entry ends this far (great circle) from the HAC exit [m] */
+	/* I-loads against Earth-relative speed */
+	double v_tab[SE_N_V], alpha_tab[SE_N_V], ld_tab[SE_N_V], cd_tab[SE_N_V];
+	/* onboard hypersonic aerodynamics against alpha */
+	double a_tab[SE_N_A], cm_de[SE_N_A], cl_da[SE_N_A], cn_da[SE_N_A], de_trim[SE_N_A], bf_trim[SE_N_A], c_drag[SE_N_A];
+	/* guidance */
+	double sig0, d_c, v_tr, v_end, qbar_T, q_max, k_sg, r_nose, n_max, h_scale, wn, zeta;
+	double d_pre, hdot_pre, k_lo, k_hi, sig_max, db_hi, db_lo, v_db_hi, v_db_lo, dt_guid, alpha_rate;
+	/* control */
+	double qbar_max;                       /* dynamic-pressure cap on the drag profile [Pa] */
+	double tr_lo, tr_hi, ki_drag, i_drag_max;   /* transition drag bounds (x TAEM drag); drag-error integral gain, limit */
+	double k_sig, sigdot_max, k_alpha, ki_alpha, k_beta, k_w[3], q_roll[2], q_pitch[2], db_rate, t_min_on, da_max, ki_w, tau_i_max;
+	int grp[6][4];                         /* jet select: +roll, -roll, +pitch, -pitch, +yaw, -yaw; jet indices, -1 unused */
+} SeParams;
+
+typedef struct {
+	int mode, reversals, init;
+	double side, k, t_guid, alpha_cmd, sigma_cmd, d_ref, hdot_ref, ld_cmd, range, dpsi;
+	double i_alpha, t_prev, jet_imp, tau_i, i_drag;
+	double resid[6];                       /* sigma-delta residual impulse per jet group [N m s] */
+} SeState;
+
+void SE_Sizes(int *out);                   /* sizeof SeSensors, SeCommands, SeParams, SeState */
+void SE_Defaults(SeParams *p);
+void SE_Init(SeState *s);
+void SE_Step(SeState *s, const SeParams *p, const SeSensors *in, SeCommands *out);
+double SE_RangePredict(const SeParams *p, double v, double k);   /* the guidance's own range prediction [m] */
+
+#endif

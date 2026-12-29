@@ -79,6 +79,10 @@
     <property value="0">fcs/bfll-cmd-deg</property>
     <property value="0">fcs/bflr-cmd-deg</property>
     <property value="0">fcs/rud-cmd-deg</property>
+    <property value="1">sp/rho-k</property>
+    <property value="1">sp/k-cx</property>
+    <property value="1">sp/k-cz</property>
+    <property value="0">sp/dcm</property>
     <channel name="surfaces">
       <actuator name="fcs/wfl-act"> <input>fcs/wfl-cmd-deg</input> <lag>40.0</lag> <rate_limit>60.0</rate_limit>
         <clipto> <min>-30.0</min> <max>30.0</max> </clipto> <output>fcs/wfl-pos-deg</output> </actuator>
@@ -2924,11 +2928,61 @@
         57.5  -0.343259
         60  -0.347681
         </tableData> </table> <property>aero/bi2vel</property> <property>velocities/r-aero-rad_sec</property> </product> </sum> </product> </function>
-    <axis name="X"> <function name="sp/f-cx"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cx</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cx</property> </product> </sum> </product> </function> </axis>
-    <axis name="Y"> <function name="sp/f-cy"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cy</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cy</property> </product> </sum> </product> </function> </axis>
-    <axis name="Z"> <function name="sp/f-cz"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cz</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cz</property> </product> </sum> </product> </function> </axis>
-    <axis name="ROLL"> <function name="sp/f-cl"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <property>metrics/bw-ft</property> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cl</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cl</property> </product> </sum> </product> </function> </axis>
-    <axis name="PITCH"> <function name="sp/f-cm"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <property>metrics/cbarw-ft</property> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cm</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cm</property> </product> </sum> </product> </function> </axis>
-    <axis name="YAW"> <function name="sp/f-cnn"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <property>metrics/bw-ft</property> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cnn</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cnn</property> </product> </sum> </product> </function> </axis>
+    <axis name="X"> <function name="sp/f-cx"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <property>sp/rho-k</property> <property>sp/k-cx</property> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cx</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cx</property> </product> </sum> </product> </function> </axis>
+    <axis name="Y"> <function name="sp/f-cy"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <property>sp/rho-k</property> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cy</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cy</property> </product> </sum> </product> </function> </axis>
+    <axis name="Z"> <function name="sp/f-cz"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <property>sp/rho-k</property> <property>sp/k-cz</property> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cz</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cz</property> </product> </sum> </product> </function> </axis>
+    <axis name="ROLL"> <function name="sp/f-cl"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <property>sp/rho-k</property> <property>metrics/bw-ft</property> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cl</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cl</property> </product> </sum> </product> </function> </axis>
+    <axis name="PITCH"> <function name="sp/f-cm"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <property>sp/rho-k</property> <property>metrics/cbarw-ft</property> <sum> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cm</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cm</property> </product> </sum> <property>sp/dcm</property> </sum> </product> </function> </axis>
+    <axis name="YAW"> <function name="sp/f-cnn"> <product> <property>aero/qbar-psf</property> <property>metrics/Sw-sqft</property> <property>sp/rho-k</property> <property>metrics/bw-ft</property> <sum> <product> <sum> <value>1</value> <product> <value>-1</value> <property>sp/w-hyp</property> </product> </sum> <property>sp/sub-cnn</property> </product> <product> <property>sp/w-hyp</property> <property>sp/hyp-cnn</property> </product> </sum> </product> </function> </axis>
   </aerodynamics>
+  <external_reactions>
+    <force name="rcs_RU1" frame="BODY">
+      <location unit="M"> <x>1.8600</x> <y>0.3600</y> <z>-0.0600</z> </location>
+      <direction> <x>-0.0000</x> <y>0.0000</y> <z>-1.0000</z> </direction>
+    </force>
+    <force name="rcs_RD1" frame="BODY">
+      <location unit="M"> <x>1.8600</x> <y>0.3600</y> <z>0.0400</z> </location>
+      <direction> <x>-0.0000</x> <y>0.0000</y> <z>1.0000</z> </direction>
+    </force>
+    <force name="rcs_RS1" frame="BODY">
+      <location unit="M"> <x>1.8600</x> <y>0.4100</y> <z>-0.0100</z> </location>
+      <direction> <x>-0.0000</x> <y>-1.0000</y> <z>-0.0000</z> </direction>
+    </force>
+    <force name="rcs_RU2" frame="BODY">
+      <location unit="M"> <x>1.9200</x> <y>0.3600</y> <z>-0.0600</z> </location>
+      <direction> <x>-0.0000</x> <y>0.0000</y> <z>-1.0000</z> </direction>
+    </force>
+    <force name="rcs_RD2" frame="BODY">
+      <location unit="M"> <x>1.9200</x> <y>0.3600</y> <z>0.0400</z> </location>
+      <direction> <x>-0.0000</x> <y>0.0000</y> <z>1.0000</z> </direction>
+    </force>
+    <force name="rcs_RS2" frame="BODY">
+      <location unit="M"> <x>1.9200</x> <y>0.4100</y> <z>-0.0100</z> </location>
+      <direction> <x>-0.0000</x> <y>-1.0000</y> <z>-0.0000</z> </direction>
+    </force>
+    <force name="rcs_LU1" frame="BODY">
+      <location unit="M"> <x>1.8600</x> <y>-0.3600</y> <z>-0.0600</z> </location>
+      <direction> <x>-0.0000</x> <y>0.0000</y> <z>-1.0000</z> </direction>
+    </force>
+    <force name="rcs_LD1" frame="BODY">
+      <location unit="M"> <x>1.8600</x> <y>-0.3600</y> <z>0.0400</z> </location>
+      <direction> <x>-0.0000</x> <y>0.0000</y> <z>1.0000</z> </direction>
+    </force>
+    <force name="rcs_LS1" frame="BODY">
+      <location unit="M"> <x>1.8600</x> <y>-0.4100</y> <z>-0.0100</z> </location>
+      <direction> <x>-0.0000</x> <y>1.0000</y> <z>-0.0000</z> </direction>
+    </force>
+    <force name="rcs_LU2" frame="BODY">
+      <location unit="M"> <x>1.9200</x> <y>-0.3600</y> <z>-0.0600</z> </location>
+      <direction> <x>-0.0000</x> <y>0.0000</y> <z>-1.0000</z> </direction>
+    </force>
+    <force name="rcs_LD2" frame="BODY">
+      <location unit="M"> <x>1.9200</x> <y>-0.3600</y> <z>0.0400</z> </location>
+      <direction> <x>-0.0000</x> <y>0.0000</y> <z>1.0000</z> </direction>
+    </force>
+    <force name="rcs_LS2" frame="BODY">
+      <location unit="M"> <x>1.9200</x> <y>-0.4100</y> <z>-0.0100</z> </location>
+      <direction> <x>-0.0000</x> <y>1.0000</y> <z>-0.0000</z> </direction>
+    </force>
+  </external_reactions>
 </fdm_config>

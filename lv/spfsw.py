@@ -122,3 +122,136 @@ def onboard_tables(sp):
 	os.makedirs(os.path.dirname(CACHE), exist_ok=True)
 	np.savez(CACHE, **T)
 	return T
+
+
+# ---------------------------------------------------------------------------------------------- entry (step 13)
+ENTRY_LIB_MODES = ["PRE", "GLIDE", "TRANS", "DONE"]
+N_V, N_EA, N_JET = 16, 11, 12
+ENTRY_A = np.arange(10.0, 30.01, 2.0)
+ENTRY_CACHE = os.path.join(ROOT, "results", "cache", "sp_entry_tables.npz")
+# jet select table (I-load): jet indices in spaceplane.RCS_JETS order, two pairs per axis and sense
+#   0 R-U1  1 R-D1  2 R-S1  3 R-U2  4 R-D2  5 R-S2  6 L-U1  7 L-D1  8 L-S1  9 L-U2  10 L-D2  11 L-S2
+JET_GROUPS = [[6, 1, 9, 4], [0, 7, 3, 10],      # +roll: left up-force + right down-force (pitch cancels); -roll
+              [1, 7, 4, 10], [0, 6, 3, 9],      # +pitch (nose up): both down-force pairs; -pitch
+              [2, 5, -1, -1], [8, 11, -1, -1]]  # +yaw (nose right): right outboard-force jets; -yaw
+
+
+def alpha_profile(v):
+	"""the entry angle-of-attack profile (I-load) [deg] against Earth-relative speed: 26 deg (just inside the trim
+	limit of 28, high for low heating) down to 4.5 km/s, then down to 16 deg at the TAEM interface"""
+	return 26.0 if v >= 4500.0 else 16.0 + 10.0 * (v - 760.0) / (4500.0 - 760.0)
+
+
+class EntrySensors(ctypes.Structure):
+	_fields_ = [("t", D), ("lat", D), ("lon", D), ("h", D), ("v_ned", D * 3), ("phi", D), ("theta", D), ("psi", D), ("w", D * 3), ("f_b", D * 3)]
+
+
+class EntryCommands(ctypes.Structure):
+	_fields_ = [("surf", D * N_SURF), ("jet_on", D * N_JET), ("mode", I), ("reversals", I)] + \
+	           [(n, D) for n in ("alpha", "beta", "sigma", "alpha_cmd", "sigma_cmd", "v", "gam", "hdot", "drag", "lift", "qbar", "heat",
+	                             "d_ref", "hdot_ref", "ld_cmd", "k_range", "range", "dpsi")] + [("tau", D * 3), ("w_roll", D), ("w_pitch", D), ("jet_imp", D)]
+
+
+_EG = ["sig0", "d_c", "v_tr", "v_end", "qbar_T", "q_max", "k_sg", "r_nose", "n_max", "h_scale", "wn", "zeta",
+       "d_pre", "hdot_pre", "k_lo", "k_hi", "sig_max", "db_hi", "db_lo", "v_db_hi", "v_db_lo", "dt_guid", "alpha_rate"]
+_EC = ["k_sig", "sigdot_max", "k_alpha", "ki_alpha", "k_beta"]
+
+
+class EntryParams(ctypes.Structure):
+	_fields_ = [(n, D) for n in ("mass", "ixx", "iyy", "izz", "sref", "bref", "cref", "jet_f")] + [("jet_m", (D * 3) * N_JET)] + \
+	           [(n, D) for n in ("rw_lat", "rw_lon", "rw_hdg", "x_hx", "r_taem")] + \
+	           [(n, D * N_V) for n in ("v_tab", "alpha_tab", "ld_tab", "cd_tab")] + \
+	           [(n, D * N_EA) for n in ("a_tab", "cm_de", "cl_da", "cn_da", "de_trim", "bf_trim", "c_drag")] + \
+	           [(n, D) for n in _EG] + [(n, D) for n in ("qbar_max", "tr_lo", "tr_hi", "ki_drag", "i_drag_max")] + [(n, D) for n in _EC] + [("k_w", D * 3), ("q_roll", D * 2), ("q_pitch", D * 2)] + \
+	           [(n, D) for n in ("db_rate", "t_min_on", "da_max", "ki_w", "tau_i_max")] + [("grp", (I * 4) * 6)]
+
+
+def entry_tables(sp):
+	"""the entry I-loads and onboard tables, from the vehicle model (cached):
+	  against speed (16 points): the alpha profile, and the trimmed L/D and drag coefficient along it (at Mach ~ V/300)
+	  against alpha (10..30 deg, hypersonic): elevon and lower body-flap trim (the elevon nearest neutral), and per degree
+	  about that trim the pitch (Cm per deg of elevon) and roll/yaw (Cl, Cn per deg of aileron) derivatives, and CD"""
+	from scipy.optimize import brentq
+	src = os.path.join(ROOT, "lv", "spaceplane.py")
+	if os.path.exists(ENTRY_CACHE) and os.path.getmtime(ENTRY_CACHE) > max(os.path.getmtime(src), os.path.getmtime(__file__)):
+		z = np.load(ENTRY_CACHE)
+		return {k: z[k] for k in z.files}
+	tabs = sp.hypersonic_tables()
+
+	def trim(a, M):
+		"""elevon trim with the lower body flaps on a smooth schedule (20 deg up to alpha 16, 15 at 20, closed at 26: what
+		keeps the elevon near neutral, without the steps a free choice would give); None if it cannot be trimmed"""
+		bf = float(np.interp(a, [16.0, 20.0, 26.0], [20.0, 15.0, 0.0]))
+		f = lambda de: sp.coeffs(a, 0.0, {"bfll": bf, "bflr": bf, "bful": -bf, "bfur": -bf, "wfl": de, "wfr": de}, M, tabs=tabs)[4]
+		try:
+			return brentq(f, -30.0, 30.0), bf
+		except ValueError:
+			return None
+
+	def lift_drag(c, a):
+		ar = np.radians(a)
+		return -c[2] * np.cos(ar) + c[0] * np.sin(ar), -c[0] * np.cos(ar) - c[2] * np.sin(ar)
+	T = {k: np.zeros(N_EA) for k in ("cm_de", "cl_da", "cn_da", "de_trim", "bf_trim", "c_drag")}
+	for k, a in enumerate(ENTRY_A):
+		de, bf = trim(a, 10.0) or trim(28.0, 10.0)    # above 28 deg the vehicle cannot be trimmed: hold the 28 deg settings
+		d0 = {"bfll": bf, "bflr": bf, "bful": -bf, "bfur": -bf, "wfl": de, "wfr": de}
+		c0 = sp.coeffs(a, 0.0, d0, 10.0, tabs=tabs)
+		ce = sp.coeffs(a, 0.0, dict(d0, wfl=de + 2.0, wfr=de + 2.0), 10.0, tabs=tabs)
+		ca = sp.coeffs(a, 0.0, dict(d0, wfl=de + 2.0, wfr=de - 2.0), 10.0, tabs=tabs)
+		T["de_trim"][k], T["bf_trim"][k] = de, bf
+		T["cm_de"][k] = (ce[4] - c0[4]) / 2.0
+		T["cl_da"][k], T["cn_da"][k] = (ca[3] - c0[3]) / 2.0, (ca[5] - c0[5]) / 2.0
+		T["c_drag"][k] = lift_drag(c0, a)[1]
+	V = np.linspace(700.0, 7900.0, N_V)
+	T["v_tab"], T["alpha_tab"], T["ld_tab"], T["cd_tab"] = V, np.array([alpha_profile(v) for v in V]), np.zeros(N_V), np.zeros(N_V)
+	for k, v in enumerate(V):
+		a, M = T["alpha_tab"][k], max(v / 300.0, 1.5)
+		de, bf = trim(a, M) or trim(a, 10.0)
+		cl, cd = lift_drag(sp.coeffs(a, 0.0, {"bfll": bf, "bflr": bf, "bful": -bf, "bfur": -bf, "wfl": de, "wfr": de}, M, tabs=tabs), a)
+		T["ld_tab"][k], T["cd_tab"][k] = cl / cd, cd
+	os.makedirs(os.path.dirname(ENTRY_CACHE), exist_ok=True)
+	np.savez(ENTRY_CACHE, **T)
+	return T
+
+
+class EntrySoftware:
+	def __init__(self):
+		if not os.path.exists(LIB):
+			raise SystemExit("flight software library missing: run ./build.sh")
+		self.lib = lib = ctypes.CDLL(LIB)
+		sz = (I * 4)()
+		lib.SE_Sizes(sz)
+		for name, cls, n in (("SeSensors", EntrySensors, sz[0]), ("SeCommands", EntryCommands, sz[1]), ("SeParams", EntryParams, sz[2])):
+			if ctypes.sizeof(cls) != n:
+				raise SystemExit("%s: Python copy %d bytes, library %d: lv/spfsw.py is out of date" % (name, ctypes.sizeof(cls), n))
+		self.state = ctypes.create_string_buffer(sz[3])
+		self.p, self.s, self.c = EntryParams(), EntrySensors(), EntryCommands()
+		lib.SE_Defaults(ctypes.byref(self.p))
+		lib.SE_Init(self.state)
+		lib.SE_RangePredict.restype = D
+		lib.SE_RangePredict.argtypes = [ctypes.POINTER(EntryParams), D, D]
+
+	def load_vehicle(self, sp, mass, runway):
+		p = self.p
+		p.mass, (p.ixx, p.iyy, p.izz) = mass, sp.I_SP
+		p.sref, p.bref, p.cref, p.jet_f = sp.S_REF, sp.B_REF, sp.C_REF, sp.RCS_F
+		for j, (_, _, m) in enumerate(sp.rcs_torques()):
+			p.jet_m[j][:] = list(m)
+		for g in range(6):
+			p.grp[g][:] = JET_GROUPS[g]
+		p.rw_lat, p.rw_lon, p.rw_hdg = np.radians(runway["lat"]), np.radians(runway["lon"]), np.radians(runway["heading"])
+		T = entry_tables(sp)
+		p.a_tab[:] = list(ENTRY_A)
+		for n in ("v_tab", "alpha_tab", "ld_tab", "cd_tab", "cm_de", "cl_da", "cn_da", "de_trim", "bf_trim", "c_drag"):
+			getattr(p, n)[:] = list(T[n])
+
+	def set(self, **kw):
+		for k, v in kw.items():
+			setattr(self.p, k, v)
+
+	def range_predict(self, v, k=1.0):
+		return self.lib.SE_RangePredict(ctypes.byref(self.p), v, k)
+
+	def step(self):
+		self.lib.SE_Step(self.state, ctypes.byref(self.p), ctypes.byref(self.s), ctypes.byref(self.c))
+		return self.c

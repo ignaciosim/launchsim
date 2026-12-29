@@ -436,6 +436,14 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 			m = SP_ACQ;
 		if ((m == SP_ACQ || m == SP_STURN) && hypot(s->tx - x, s->ty - y) < vg * p->t_lead_hac)
 			m = SP_HAC;
+		/* already on the circle and turning its way (e.g. after an S-turn ends close in): the steering to a tangent
+		 * point that moves ahead as the vehicle turns would otherwise chase it round the circle without capturing */
+		if (m == SP_ACQ || m == SP_STURN) {
+			double dx = x - p->x_hx, dy = y - s->side * p->r_hac;
+			double chi_c = atan2(dy, dx) + s->side * 0.5 * PI;
+			if (fabs(hypot(dx, dy) - p->r_hac) < 0.15 * p->r_hac && fabs(wrap(chi - chi_c)) < 0.5)
+				m = SP_HAC;
+		}
 		if (m == SP_HAC && s->mode == SP_HAC && (arc < 0.03 || (arc > 2.0 * PI - 0.3 && in->t - s->t_mode > 5.0)))
 			m = SP_OGS;                /* lined up: the approach and landing take over */
 		if (m == SP_OGS && x >= s->x_pf0)
