@@ -162,7 +162,7 @@ class EntryParams(ctypes.Structure):
 	           [(n, D) for n in ("rw_lat", "rw_lon", "rw_hdg", "x_hx", "r_taem")] + \
 	           [(n, D * N_V) for n in ("v_tab", "alpha_tab", "ld_tab", "cd_tab")] + \
 	           [(n, D * N_EA) for n in ("a_tab", "cm_de", "cl_da", "cn_da", "de_trim", "bf_trim", "c_drag")] + \
-	           [(n, D) for n in _EG] + [(n, D) for n in ("qbar_max", "tr_lo", "tr_hi", "ki_drag", "i_drag_max")] + [(n, D) for n in _EC] + [("k_w", D * 3), ("q_roll", D * 2), ("q_pitch", D * 2)] + \
+	           [(n, D) for n in _EG] + [(n, D) for n in ("qbar_max", "g_min", "tr_lo", "tr_hi", "ki_drag", "i_drag_max")] + [(n, D) for n in _EC] + [("k_w", D * 3), ("q_roll", D * 2), ("q_pitch", D * 2)] + \
 	           [(n, D) for n in ("db_rate", "t_min_on", "da_max", "ki_w", "tau_i_max")] + [("grp", (I * 4) * 6)]
 
 
@@ -229,7 +229,7 @@ class EntrySoftware:
 		lib.SE_Defaults(ctypes.byref(self.p))
 		lib.SE_Init(self.state)
 		lib.SE_RangePredict.restype = D
-		lib.SE_RangePredict.argtypes = [ctypes.POINTER(EntryParams), D, D]
+		lib.SE_RangePredict.argtypes = [ctypes.POINTER(EntryParams), D, D, D]
 
 	def load_vehicle(self, sp, mass, runway):
 		p = self.p
@@ -249,8 +249,8 @@ class EntrySoftware:
 		for k, v in kw.items():
 			setattr(self.p, k, v)
 
-	def range_predict(self, v, k=1.0):
-		return self.lib.SE_RangePredict(ctypes.byref(self.p), v, k)
+	def range_predict(self, v, k=1.0, vrot=0.0):
+		return self.lib.SE_RangePredict(ctypes.byref(self.p), v, k, vrot)
 
 	def step(self):
 		self.lib.SE_Step(self.state, ctypes.byref(self.p), ctypes.byref(self.s), ctypes.byref(self.c))

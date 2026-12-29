@@ -32,10 +32,12 @@ static double smooth(double x, const double *e)     /* 0 below e[0], 1 above e[1
 }
 
 /* ---------------- the reference drag profile ---------------- */
-static double d_shape(const SeParams *p, double v, double k)
+static double d_shape(const SeParams *p, double v, double k, double vrot)
 {
 	double ld = interp(v, p->v_tab, p->ld_tab, SE_N_V), cd = interp(v, p->v_tab, p->cd_tab, SE_N_V);
-	double r = RE + 60e3, geff = fmax(MU / (r * r) - v * v / r, 0.3);
+	double r = RE + 60e3, geff = fmax(MU / (r * r) - (v + vrot) * (v + vrot) / r, p->g_min);
+	/* vrot: the Earth's rotation along the track. g_min: near orbital speed the equilibrium glide would be far above
+	 * where the first pull-up leaves the vehicle (it would have to climb); the profile does not ask for less drag */
 	double d = k * fmin(geff / (ld * cos(p->sig0)), p->d_c);
 	double rho_q = pow(p->q_max / (p->k_sg * v * v * v), 2.0) * p->r_nose;   /* density at which the nose sees q_max */
 	double dq = 0.5 * rho_q * v * v * p->sref * cd / p->mass, dqb = p->qbar_max * p->sref * cd / p->mass;
@@ -48,18 +50,18 @@ static double d_taem(const SeParams *p)
 	return p->qbar_T * p->sref * interp(p->v_end, p->v_tab, p->cd_tab, SE_N_V) / p->mass;
 }
 
-static double d_ref_k(const SeParams *p, double v, double k)   /* the profile for factor k, transition included */
+static double d_ref_k(const SeParams *p, double v, double k, double vrot)   /* the profile for factor k, transition included */
 {
 	double d1, dt, f;
 	if (v >= p->v_tr)
-		return d_shape(p, v, k);
-	d1 = d_shape(p, p->v_tr, k);
+		return d_shape(p, v, k, vrot);
+	d1 = d_shape(p, p->v_tr, k, vrot);
 	dt = d_taem(p);
 	f = (v * v - p->v_end * p->v_end) / (p->v_tr * p->v_tr - p->v_end * p->v_end);
 	return dt + (d1 - dt) * clampd(f, 0.0, 1.0);
 }
 
-double SE_RangePredict(const SeParams *p, double v, double k)
+double SE_RangePredict(const SeParams *p, double v, double k, double vrot)
 {
 	int n = 40, i;
 	double r = 0.0, h = (v - p->v_end) / n;
@@ -67,7 +69,7 @@ double SE_RangePredict(const SeParams *p, double v, double k)
 		return 0.0;
 	for (i = 0; i <= n; i++) {
 		double vi = p->v_end + i * h, w = (i == 0 || i == n) ? 0.5 : 1.0;
-		r += w * vi / d_ref_k(p, vi, k) * h;
+		r += w * vi / d_ref_k(p, vi, k, vrot) * h;
 	}
 	return r;
 }
@@ -115,6 +117,7 @@ void SE_Defaults(SeParams *p)
 	p->r_nose = 0.10;
 	p->n_max = 2.5;
 	p->qbar_max = 8000.0;
+	p->g_min = 1.0;
 	p->tr_lo = 0.6;
 	p->tr_hi = 1.5;
 	p->ki_drag = 0.01;
@@ -207,7 +210,7 @@ void SE_Step(SeState *s, const SeParams *p, const SeSensors *in, SeCommands *out
 	                  {ct * sp, sf * st * sp + cf * cp, cf * st * sp - sf * cp},
 	                  {-st, sf * ct, cf * ct}};
 	double vb[3], vh[3], vn[3], V, alpha, beta, drag, lift, lv[3], r, g, hdot, gam, chi, sigma, qbar, cd, heat;
-	double lat_t, lon_t, dlon, d, az, range, dpsi, tq[3], ew[3], wc[3], tj[3], on[SE_N_JET], geff, vei;
+	double lat_t, lon_t, dlon, d, az, range, dpsi, tq[3], ew[3], wc[3], tj[3], on[SE_N_JET], geff, vei, vrot;
 	int i, j;
 	memset(out, 0, sizeof(*out));
 	s->t_prev = in->t;
@@ -233,6 +236,7 @@ void SE_Step(SeState *s, const SeParams *p, const SeSensors *in, SeCommands *out
 	 * eastward at these latitudes: an entry is closer to orbital speed than its Earth-relative speed suggests) */
 	vei = in->v_ned[1] + OMEGA_E * r * cos(in->lat);
 	geff = g - (in->v_ned[0] * in->v_ned[0] + vei * vei) / r;
+	vrot = OMEGA_E * r * cos(in->lat) * sin(chi);
 	{   /* bank about the velocity vector: the lift direction (body -z) against the vertical plane through v */
 		double up[3] = {0.0, 0.0, -1.0}, uv = -vn[2], upp[3], er[3], zb[3], l[3], n1, zv;
 		for (i = 0; i < 3; i++)
@@ -288,14 +292,14 @@ void SE_Step(SeState *s, const SeParams *p, const SeSensors *in, SeCommands *out
 				int it;
 				for (it = 0; it < 30; it++) {        /* range factor: predicted range = range to go */
 					double m = sqrt(lo * hi);
-					if (SE_RangePredict(p, V, m) > fmax(range, 1e3))
+					if (SE_RangePredict(p, V, m, vrot) > fmax(range, 1e3))
 						lo = m;
 					else
 						hi = m;
 				}
 				s->k = sqrt(lo * hi);
-				dr = d_ref_k(p, V, s->k);
-				dddv = (d_ref_k(p, V + 5.0, s->k) - d_ref_k(p, V - 5.0, s->k)) / 10.0;
+				dr = d_ref_k(p, V, s->k, vrot);
+				dddv = (d_ref_k(p, V + 5.0, s->k, vrot) - d_ref_k(p, V - 5.0, s->k, vrot)) / 10.0;
 			} else {
 				/* bounded around the TAEM drag: close in, the range left is TAEM's to absorb, not worth a dive */
 				dr = clampd(d_trans(p, V, fmax(range, 1e3)), p->tr_lo * d_taem(p), p->tr_hi * d_taem(p));

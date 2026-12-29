@@ -72,6 +72,7 @@ typedef struct {
 	double d_pre, hdot_pre, k_lo, k_hi, sig_max, db_hi, db_lo, v_db_hi, v_db_lo, dt_guid, alpha_rate;
 	/* control */
 	double qbar_max;                       /* dynamic-pressure cap on the drag profile [Pa] */
+	double g_min;                          /* floor on gravity less centrifugal relief in the profile [m/s2] */
 	double tr_lo, tr_hi, ki_drag, i_drag_max;   /* transition drag bounds (x TAEM drag); drag-error integral gain, limit */
 	double k_sig, sigdot_max, k_alpha, ki_alpha, k_beta, k_w[3], q_roll[2], q_pitch[2], db_rate, t_min_on, da_max, ki_w, tau_i_max;
 	int grp[6][4];                         /* jet select: +roll, -roll, +pitch, -pitch, +yaw, -yaw; jet indices, -1 unused */
@@ -88,6 +89,7 @@ void SE_Sizes(int *out);                   /* sizeof SeSensors, SeCommands, SePa
 void SE_Defaults(SeParams *p);
 void SE_Init(SeState *s);
 void SE_Step(SeState *s, const SeParams *p, const SeSensors *in, SeCommands *out);
-double SE_RangePredict(const SeParams *p, double v, double k);   /* the guidance's own range prediction [m] */
+double SE_RangePredict(const SeParams *p, double v, double k, double vrot);   /* the guidance's range prediction [m]
+                                           * from Earth-relative speed v, range factor k, the Earth's rotation along the track vrot */
 
 #endif
