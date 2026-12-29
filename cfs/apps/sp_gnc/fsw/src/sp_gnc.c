@@ -8,7 +8,11 @@
  *     (SP_GNC_LOAD_PARAMS_CC, from the ground through SP_IO), validated here first; until a valid table is loaded the
  *     application refuses to fly (it answers with zero commands);
  *   - one SE_Step per sensor message from SP_IO (lock-step with the simulator), the commands back on the bus;
- *   - mode changes and reversals as cFE events; housekeeping telemetry.
+ *   - mode changes and reversals as cFE events; housekeeping telemetry;
+ *   - its own execution time, measured with the system clock around SE_Step and sent with the commands (on the
+ *     emulated LEON3 that clock is virtual time: instructions / 100 MIPS; README 19.7);
+ *   - on command, the deorbit planner (SE_PlanDeorbit), from the navigation frame in the command. It runs in this task, so the cycle
+ *     waits for it: acceptable in lock-step; a flight program would give it its own low-priority task.
  */
 #include <string.h>
 #include "cfe.h"
@@ -24,8 +28,16 @@ enum
     SP_GNC_MODE_INF_EID,
     SP_GNC_NOPARAM_ERR_EID,
     SP_GNC_CMD_INF_EID,
-    SP_GNC_CMD_ERR_EID
+    SP_GNC_CMD_ERR_EID,
+    SP_GNC_PLAN_INF_EID
 };
+
+static double SP_GNC_NowUs(void)
+{
+    OS_time_t t;
+    OS_GetLocalTime(&t);
+    return (double)OS_TimeGetTotalMicroseconds(t);
+}
 
 typedef struct
 {
@@ -52,6 +64,7 @@ static struct
     int              ModePrev;
     SpOutMsg_t       Out;
     SpAckMsg_t       Ack;
+    SpPlanMsg_t      PlanMsg;
     SP_GNC_HkTlm_t   Hk;
 } G;
 
@@ -154,6 +167,34 @@ static void SP_GNC_Command(const CFE_SB_Buffer_t *Buf)
             SP_GNC_Acknowledge(CFE_SUCCESS);
             break;
         }
+        case SP_GNC_PLAN_CC:
+        {
+            const SpPlanReq_t *rq = &((const SpPlanCmd_t *)Buf)->Payload;
+            SeParams          *p  = NULL;
+            double             t0;
+            memset(&G.PlanMsg.Plan, 0, sizeof(G.PlanMsg.Plan));
+            G.PlanMsg.ExecUs = -1.0;
+            if (len == sizeof(SpPlanCmd_t) && G.Loaded && CFE_TBL_GetAddress((void **)&p, G.Tbl) >= 0 && p)
+            {
+                t0 = SP_GNC_NowUs();
+                SE_PlanDeorbit(p, &rq->sd, &rq->nav, rq->mass, &G.PlanMsg.Plan);
+                G.PlanMsg.ExecUs = SP_GNC_NowUs() - t0;
+                CFE_TBL_ReleaseAddress(G.Tbl);
+                G.Hk.Payload.CommandCounter++;
+                CFE_EVS_SendEvent(SP_GNC_PLAN_INF_EID, CFE_EVS_EventType_INFORMATION,
+                                  "SP_GNC: deorbit plan %s: pass %d, ignition t %.1f s, %d evaluations, %.0f us",
+                                  G.PlanMsg.Plan.ok ? "found" : "NOT found", G.PlanMsg.Plan.pass_no, G.PlanMsg.Plan.t_ig,
+                                  G.PlanMsg.Plan.n_eval, G.PlanMsg.ExecUs);
+            }
+            else
+            {
+                G.Hk.Payload.CommandErrorCounter++;
+                CFE_EVS_SendEvent(SP_GNC_CMD_ERR_EID, CFE_EVS_EventType_ERROR, "SP_GNC: cannot plan (no parameter table, or bad length)");
+            }
+            CFE_SB_TimeStampMsg(CFE_MSG_PTR(G.PlanMsg.TelemetryHeader));
+            CFE_SB_TransmitMsg(CFE_MSG_PTR(G.PlanMsg.TelemetryHeader), true);
+            break;
+        }
         default:
             G.Hk.Payload.CommandErrorCounter++;
             CFE_EVS_SendEvent(SP_GNC_CMD_ERR_EID, CFE_EVS_EventType_ERROR, "SP_GNC: bad command code %u", (unsigned int)fc);
@@ -165,7 +206,9 @@ static void SP_GNC_Cycle(const SpSensMsg_t *m)
 {
     SeParams *p = NULL;
     int32     st;
+    double    t0;
     memset(&G.Out.Payload, 0, sizeof(G.Out.Payload));
+    G.Out.ExecUs = 0.0;
     st = G.Loaded ? CFE_TBL_GetAddress((void **)&p, G.Tbl) : CFE_TBL_ERR_NEVER_LOADED;
     if (st < 0 || p == NULL)
     {
@@ -177,7 +220,9 @@ static void SP_GNC_Cycle(const SpSensMsg_t *m)
     }
     else
     {
+        t0 = SP_GNC_NowUs();
         SE_Step(&G.State, p, &m->Payload, &G.Out.Payload);
+        G.Out.ExecUs = SP_GNC_NowUs() - t0;
         CFE_TBL_ReleaseAddress(G.Tbl);
         G.Hk.Payload.Cycles++;
         if (G.Out.Payload.mode != G.ModePrev && G.Out.Payload.mode >= 0 && G.Out.Payload.mode <= SE_DONE)
@@ -203,6 +248,7 @@ static CFE_Status_t SP_GNC_Init(void)
     CFE_MSG_Init(CFE_MSG_PTR(G.Out.TelemetryHeader), CFE_SB_ValueToMsgId(SP_GNC_OUT_MID), sizeof(G.Out));
     CFE_MSG_Init(CFE_MSG_PTR(G.Ack.TelemetryHeader), CFE_SB_ValueToMsgId(SP_GNC_ACK_MID), sizeof(G.Ack));
     CFE_MSG_Init(CFE_MSG_PTR(G.Hk.TelemetryHeader), CFE_SB_ValueToMsgId(SP_GNC_HK_TLM_MID), sizeof(G.Hk));
+    CFE_MSG_Init(CFE_MSG_PTR(G.PlanMsg.TelemetryHeader), CFE_SB_ValueToMsgId(SP_GNC_PLAN_MID), sizeof(G.PlanMsg));
     st = CFE_SB_CreatePipe(&G.Pipe, SP_GNC_PIPE_DEPTH, "SP_GNC_PIPE");
     if (st != CFE_SUCCESS)
         return st;

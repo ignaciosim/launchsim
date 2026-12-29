@@ -256,15 +256,17 @@ def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dps
 		ob_pass = -1 if pass_no is None else (pass_no if from_launch else 0)
 		P = efs.plan_deorbit(g.mass, plan_days=days, dpsi_max=math.radians(dpsi_max), pass_no=ob_pass)
 		t_cpu = time.process_time() - t_cpu
+		if cfs:                                      # computed on the flight computer: its own clock
+			t_cpu = efs.plan_us / 1e6
 		if not P.ok:
 			raise SystemExit("on-board planning found no acceptable pass")
-		ob = {"t_ig": P.t_ig, "t_bo": P.t_bo, "t_ei": P.t_ei, "t_glide": P.t_glide, "mass_bo": P.mass_bo, "lat": math.degrees(P.ei_lat),
+		ob = {"fsw_us": getattr(efs, "plan_us", None), "t_ig": P.t_ig, "t_bo": P.t_bo, "t_ei": P.t_ei, "t_glide": P.t_glide, "mass_bo": P.mass_bo, "lat": math.degrees(P.ei_lat),
 		      "lon": math.degrees(P.ei_lon), "v": P.ei_v, "gam": math.degrees(P.ei_gam), "range": P.ei_range, "dpsi": math.degrees(P.ei_dpsi),
 		      "glide_v": P.glide_v, "n_pass": P.n_pass, "n_eval": P.n_eval, "cpu_s": t_cpu,
 		      "passes": [(P.t_pass[i], P.pass_km[i], math.degrees(P.pass_dpsi[i]), P.pass_tig[i]) for i in range(P.n_pass)]}
 		efs.set(t_ig=P.t_ig)
 		if not quiet:
-			print("on-board plan (%d passes in %.0f days, %d trajectory evaluations, %.1f ms of this computer's time): ignition %.1f s after the "
+			print("on-board plan (%d passes in %.0f days, %d trajectory evaluations, %.1f ms of the planning computer's time): ignition %.1f s after the "
 			      "6-DOF start (ground: %.1f s); entry interface %.2f, %.2f deg (ground %.2f, %.2f), %.0f m/s at %.2f deg, range to go %.0f km "
 			      "(ground %.0f), heading error %+.1f deg; mass after the burn %.1f kg" % (
 				      P.n_pass, days, P.n_eval, t_cpu * 1e3, P.t_ig, lead, ob["lat"], ob["lon"], math.degrees(plan["lat"]), math.degrees(plan["lon"]),
@@ -297,6 +299,10 @@ def run(out="results/sp_mission", orbit_file=ORBIT_FILE, dv=115.0, days=2.0, dps
 		sp_entry.land_after(f, efs, res, 1200.0, quiet, rw, None, out)
 	if cfs:
 		res["cfs"] = {"cycles": efs.cycles, "loads": efs.loads, "wall_s": efs.wall}
+		if out:                                      # the flight computer's own execution-time measurements (chapter 19.7)
+			np.savetxt(os.path.join(out, "timing.csv"), np.array(efs.timing), delimiter=",", fmt=["%.4f", "%d", "%.1f", "%.1f"],
+			           header="t_s,mode,gnc_us,frame_us", comments="")
+
 		efs.close()
 		if not quiet:
 			print("cFS: %d cycles, %d parameter loads, %.1f s in the exchanges (%.0f us per cycle)" % (

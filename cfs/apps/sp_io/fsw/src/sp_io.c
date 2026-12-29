@@ -17,6 +17,7 @@
 #define SP_IO_PIPE_DEPTH     32
 #define SP_IO_UDP_TIMEOUT_MS 100
 #define SP_IO_REPLY_TIMEOUT_MS 3000
+#define SP_IO_PLAN_TIMEOUT_MS  60000   /* the deorbit planner can take seconds on a slow processor */
 
 enum
 {
@@ -47,12 +48,20 @@ static struct
     SpSensMsg_t       Sens;
     SpLoadParamsCmd_t Load;
     SpNoArgsCmd_t     Reset;
+    SpPlanCmd_t       Plan;
     SP_IO_HkTlm_t     Hk;
     bool              LinkUp;
 } G;
 
 static union { double align; uint8_t b[4096]; } RxBuf;
-static union { double align; uint8_t b[sizeof(SpWireHeader_t) + sizeof(SeCommands)]; } TxBuf;
+static union { double align; uint8_t b[sizeof(SpWireHeader_t) + sizeof(SePlan) + sizeof(double) + sizeof(SeCommands)]; } TxBuf;
+
+static double SP_IO_NowUs(void)
+{
+    OS_time_t t;
+    OS_GetLocalTime(&t);
+    return (double)OS_TimeGetTotalMicroseconds(t);
+}
 
 static void SP_IO_Reply(const OS_SockAddr_t *to, uint32 type, uint32 seq, const void *payload, uint32 len)
 {
@@ -84,12 +93,12 @@ static void SP_IO_Drain(void)
 
 /* serve the pipe until the message `want` arrives; returns it, or NULL on timeout. Housekeeping requests are served
  * meanwhile. */
-static const CFE_SB_Buffer_t *SP_IO_Await(CFE_SB_MsgId_Atom_t want)
+static const CFE_SB_Buffer_t *SP_IO_Await(CFE_SB_MsgId_Atom_t want, int32 timeout_ms)
 {
     CFE_SB_Buffer_t *Buf;
     for (;;)
     {
-        int32          st = CFE_SB_ReceiveBuffer(&Buf, G.Pipe, SP_IO_REPLY_TIMEOUT_MS);
+        int32          st = CFE_SB_ReceiveBuffer(&Buf, G.Pipe, timeout_ms);
         CFE_SB_MsgId_t id = CFE_SB_INVALID_MSG_ID;
         if (st != CFE_SUCCESS)
         {
@@ -120,6 +129,8 @@ static CFE_Status_t SP_IO_Init(void)
     CFE_MSG_SetFcnCode(CFE_MSG_PTR(G.Load.CommandHeader), SP_GNC_LOAD_PARAMS_CC);
     CFE_MSG_Init(CFE_MSG_PTR(G.Reset.CommandHeader), CFE_SB_ValueToMsgId(SP_GNC_CMD_MID), sizeof(G.Reset));
     CFE_MSG_SetFcnCode(CFE_MSG_PTR(G.Reset.CommandHeader), SP_GNC_RESET_CC);
+    CFE_MSG_Init(CFE_MSG_PTR(G.Plan.CommandHeader), CFE_SB_ValueToMsgId(SP_GNC_CMD_MID), sizeof(G.Plan));
+    CFE_MSG_SetFcnCode(CFE_MSG_PTR(G.Plan.CommandHeader), SP_GNC_PLAN_CC);
 
     st = CFE_SB_CreatePipe(&G.Pipe, SP_IO_PIPE_DEPTH, "SP_IO_PIPE");
     if (st != CFE_SUCCESS)
@@ -127,6 +138,7 @@ static CFE_Status_t SP_IO_Init(void)
     CFE_SB_Subscribe(CFE_SB_ValueToMsgId(SP_IO_SEND_HK_MID), G.Pipe);
     CFE_SB_Subscribe(CFE_SB_ValueToMsgId(SP_GNC_OUT_MID), G.Pipe);
     CFE_SB_Subscribe(CFE_SB_ValueToMsgId(SP_GNC_ACK_MID), G.Pipe);
+    CFE_SB_Subscribe(CFE_SB_ValueToMsgId(SP_GNC_PLAN_MID), G.Pipe);
 
     st = OS_SocketOpen(&G.Sock, OS_SocketDomain_INET, OS_SocketType_DATAGRAM);
     if (st != OS_SUCCESS)
@@ -150,7 +162,7 @@ static CFE_Status_t SP_IO_Init(void)
     return CFE_SUCCESS;
 }
 
-static void SP_IO_Packet(int32 n, const OS_SockAddr_t *from)
+static void SP_IO_Packet(int32 n, const OS_SockAddr_t *from, double t_in)
 {
     SpWireHeader_t         h;
     const CFE_SB_Buffer_t *r;
@@ -158,9 +170,10 @@ static void SP_IO_Packet(int32 n, const OS_SockAddr_t *from)
     uint32                 need;
 
     memcpy(&h, RxBuf.b, sizeof(h));
-    need = h.type == SP_W_SENS ? sizeof(SeSensors) : (h.type == SP_W_PARAMS ? sizeof(SeParams) : 0);
+    need = h.type == SP_W_SENS ? sizeof(SeSensors)
+                               : (h.type == SP_W_PARAMS ? sizeof(SeParams) : (h.type == SP_W_PLAN ? sizeof(SpPlanReq_t) : 0));
     if (n < (int32)sizeof(h) || h.magic != SP_WIRE_MAGIC || h.len != need || n != (int32)(sizeof(h) + need)
-        || (h.type != SP_W_SENS && h.type != SP_W_PARAMS && h.type != SP_W_RESET))
+        || (h.type != SP_W_SENS && h.type != SP_W_PARAMS && h.type != SP_W_RESET && h.type != SP_W_PLAN))
     {
         G.Hk.Payload.BadPackets++;
         CFE_EVS_SendEvent(SP_IO_PKT_ERR_EID, CFE_EVS_EventType_ERROR,
@@ -183,9 +196,31 @@ static void SP_IO_Packet(int32 n, const OS_SockAddr_t *from)
         memcpy(&G.Sens.Payload, RxBuf.b + sizeof(h), sizeof(SeSensors));
         CFE_SB_TimeStampMsg(CFE_MSG_PTR(G.Sens.TelemetryHeader));
         CFE_SB_TransmitMsg(CFE_MSG_PTR(G.Sens.TelemetryHeader), true);
-        r = SP_IO_Await(SP_GNC_OUT_MID);
+        r = SP_IO_Await(SP_GNC_OUT_MID, SP_IO_REPLY_TIMEOUT_MS);
         if (r)
-            SP_IO_Reply(from, SP_W_CMDS, h.seq, &((const SpOutMsg_t *)r)->Payload, sizeof(SeCommands));
+        {
+            static union { double align; uint8_t b[sizeof(SeCommands) + sizeof(SpTiming_t)]; } out;
+            SpTiming_t tm;
+            tm.gnc_us = ((const SpOutMsg_t *)r)->ExecUs;
+            memcpy(out.b, &((const SpOutMsg_t *)r)->Payload, sizeof(SeCommands));
+            tm.frame_us = SP_IO_NowUs() - t_in;
+            memcpy(out.b + sizeof(SeCommands), &tm, sizeof(tm));
+            SP_IO_Reply(from, SP_W_CMDS, h.seq, out.b, sizeof(out.b));
+        }
+        return;
+    }
+    if (h.type == SP_W_PLAN)
+    {
+        memcpy(&G.Plan.Payload, RxBuf.b + sizeof(h), sizeof(SpPlanReq_t));
+        CFE_SB_TransmitMsg(CFE_MSG_PTR(G.Plan.CommandHeader), true);
+        r = SP_IO_Await(SP_GNC_PLAN_MID, SP_IO_PLAN_TIMEOUT_MS);
+        if (r)
+        {
+            static union { double align; uint8_t b[sizeof(SePlan) + sizeof(double)]; } out;
+            memcpy(out.b, &((const SpPlanMsg_t *)r)->Plan, sizeof(SePlan));
+            memcpy(out.b + sizeof(SePlan), &((const SpPlanMsg_t *)r)->ExecUs, sizeof(double));
+            SP_IO_Reply(from, SP_W_PLANNED, h.seq, out.b, sizeof(out.b));
+        }
         return;
     }
     if (h.type == SP_W_PARAMS)
@@ -196,7 +231,7 @@ static void SP_IO_Packet(int32 n, const OS_SockAddr_t *from)
     }
     else
         CFE_SB_TransmitMsg(CFE_MSG_PTR(G.Reset.CommandHeader), true);
-    r = SP_IO_Await(SP_GNC_ACK_MID);
+    r = SP_IO_Await(SP_GNC_ACK_MID, SP_IO_REPLY_TIMEOUT_MS);
     if (r)
         SP_IO_Reply(from, SP_W_ACK, h.seq, &((const SpAckMsg_t *)r)->Payload, sizeof(SpAck_t));
 }
@@ -212,7 +247,7 @@ void SP_IO_AppMain(void)
     {
         n = OS_SocketRecvFrom(G.Sock, RxBuf.b, sizeof(RxBuf.b), &from, SP_IO_UDP_TIMEOUT_MS);
         if (n > 0)
-            SP_IO_Packet(n, &from);
+            SP_IO_Packet(n, &from, SP_IO_NowUs());
         SP_IO_Drain();   /* idle: housekeeping requests */
     }
     CFE_ES_ExitApp(G.RunStatus);

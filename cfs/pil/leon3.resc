@@ -29,4 +29,7 @@ macro reset
     sysbus WriteDoubleWord 0x80000108 3   # APBUART transmitter + receiver enabled
 """
 runMacro $reset
+# Renode advances its timers once per "global quantum" (100 us by default), so the flight computer's clock reads in
+# steps of that size. The run script passes a finer one when execution times are wanted (README 19.7); emulation slows.
+emulation SetGlobalQuantum $quantum
 start

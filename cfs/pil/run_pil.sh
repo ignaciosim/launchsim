@@ -6,6 +6,7 @@
 #
 # Everything runs inside a private user + network namespace (unshare -rn), where a TAP device can be created without
 # root: host side 10.0.2.1, LEON3 10.0.2.2. With no command, the target boots and runs until Ctrl-C.
+# PIL_QUANTUM=1e-6 makes the on-board clock resolve 1 us (100 instructions) for execution times, at a cost in speed.
 # Adapted from the autoland project's pil/run_pil.sh.
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -32,7 +33,7 @@ ip addr add 10.0.2.1/24 dev sptap0
 ip link set sptap0 up
 UART="$OUT/uart.log"; rm -f "$UART"
 "$RENODE" --disable-gui --plain -P -1 \
-   -e "\$image=@$EXE/core-cpu1.exe; \$cfimage=@$OUT/cf.tar; \$uartlog=@$UART; \$tap=\"sptap0\"; include @$ROOT/cfs/pil/leon3.resc" \
+   -e "\$image=@$EXE/core-cpu1.exe; \$cfimage=@$OUT/cf.tar; \$uartlog=@$UART; \$tap=\"sptap0\"; \$quantum=\"${PIL_QUANTUM:-0.0001}\"; include @$ROOT/cfs/pil/leon3.resc" \
    > "$OUT/renode.log" 2>&1 &
 RPID=$!
 trap "kill $RPID 2>/dev/null; wait $RPID 2>/dev/null" EXIT

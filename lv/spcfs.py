@@ -21,11 +21,15 @@ import struct
 import subprocess
 import time
 
-from spfsw import EntrySoftware, EntryCommands, EntryParams
+from spfsw import EntrySoftware, EntryCommands, EntryParams, EntrySensors, DeorbitParams, DeorbitPlan
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE_DIR = os.path.join(ROOT, "build", "cfs", "exe", "cpu1")
-MAGIC, SENS, CMDS, PARAMS, ACK, RESET = 0x53505731, 1, 2, 3, 4, 5
+MAGIC, SENS, CMDS, PARAMS, ACK, RESET, PLAN, PLANNED = 0x53505731, 1, 2, 3, 4, 5, 6, 7
+
+
+class PlanRequest(ctypes.Structure):                 # SpPlanReq_t (sp_icd.h)
+	_fields_ = [("nav", EntrySensors), ("sd", DeorbitParams), ("mass", ctypes.c_double)]
 PORT_FSW, PORT_BRIDGE = 50200, 50201
 
 
@@ -61,7 +65,8 @@ class CfsEntrySoftware(EntrySoftware):
 		super().__init__()
 		self.be = big_endian
 		o = ">" if big_endian else "<"
-		self.HDR, self.ACKS = struct.Struct(o + "IIII"), struct.Struct(o + "iI")
+		self.HDR, self.ACKS, self.TIMING = struct.Struct(o + "IIII"), struct.Struct(o + "iI"), struct.Struct(o + "dd")
+		self.timing = []                              # per cycle: t, mode, SE_Step [us], whole frame [us] (on-board clock)
 		if big_endian:
 			self.SensBE, self.CmdsBE, self.ParamsBE = _swapped(type(self.s)), _swapped(EntryCommands), _swapped(EntryParams)
 		self.addr, self.seq, self.proc, self.sent_p = (host, PORT_FSW), 0, None, None
@@ -119,9 +124,42 @@ class CfsEntrySoftware(EntrySoftware):
 		else:
 			r = self._xfer(SENS, bytes(self.s), CMDS)
 			ctypes.memmove(ctypes.byref(self.c), r, ctypes.sizeof(EntryCommands))
+		gnc_us, frame_us = self.TIMING.unpack_from(r, ctypes.sizeof(EntryCommands))
+		self.timing.append((self.s.t, self.c.mode, gnc_us, frame_us))
 		self.cycles += 1
 		self.wall += time.perf_counter() - t0
 		return self.c
+
+	def plan_deorbit(self, mass, **kw):
+		"""the deorbit planner run on the flight computer (SP_GNC), from the navigation frame in self.s"""
+		for k, v in kw.items():
+			setattr(self.sd, k, v)
+		if bytes(self.p) != self.sent_p:              # the planner reads the parameter table: load it first
+			img = bytes(_copy(_swapped(EntryParams)(), self.p)) if self.be else bytes(self.p)
+			self._ack(self._xfer(PARAMS, img, ACK), "parameter load")
+			self.sent_p = bytes(self.p)
+			self.loads += 1
+		rq = PlanRequest(nav=self.s, sd=self.sd, mass=mass)
+		if self.be:
+			RqBE = type("PlanRequestBE", (ctypes.BigEndianStructure,), {"_fields_": [("nav", self.SensBE), ("sd", _swapped(DeorbitParams)),
+			                                                                         ("mass", ctypes.c_double)]})
+			be = RqBE()
+			_copy(be.nav, self.s)
+			_copy(be.sd, self.sd)
+			be.mass = mass
+			img = bytes(be)
+		else:
+			img = bytes(rq)
+		old = self.sock.gettimeout()
+		self.sock.settimeout(120.0)
+		r = self._xfer(PLAN, img, PLANNED)
+		self.sock.settimeout(old)
+		if self.be:
+			_copy(self.plan, _swapped(DeorbitPlan).from_buffer_copy(r))
+		else:
+			ctypes.memmove(ctypes.byref(self.plan), r, ctypes.sizeof(DeorbitPlan))
+		self.plan_us = struct.unpack_from((">" if self.be else "<") + "d", r, ctypes.sizeof(DeorbitPlan))[0]
+		return self.plan
 
 	def close(self):
 		if self.proc and self.proc.poll() is None:

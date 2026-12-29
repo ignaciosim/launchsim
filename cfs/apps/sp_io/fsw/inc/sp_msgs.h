@@ -19,14 +19,18 @@
 #define SP_GNC_ACK_MID      0x08E3   /* acknowledgement of RESET / LOAD_PARAMS */
 #define SP_IO_HK_TLM_MID    0x08E4
 #define SP_IO_SENS_MID      0x08E5   /* SeSensors, every cycle, SP_IO -> SP_GNC */
+#define SP_GNC_PLAN_MID     0x08E6   /* the deorbit plan, SP_GNC -> SP_IO, in answer to SP_GNC_PLAN_CC */
 
 /* SP_GNC function codes */
 #define SP_GNC_NOOP_CC        0
 #define SP_GNC_RESET_CC       1   /* SE_Init: the flight software's state back to power-on */
 #define SP_GNC_LOAD_PARAMS_CC 2   /* load the parameter table (I-loads, target, uplinked burn) from the message */
+#define SP_GNC_PLAN_CC        3   /* run the deorbit planner from the navigation frame in the command */
 
 typedef struct { CFE_MSG_TelemetryHeader_t TelemetryHeader; SeSensors Payload; } SpSensMsg_t;
-typedef struct { CFE_MSG_TelemetryHeader_t TelemetryHeader; SeCommands Payload; } SpOutMsg_t;
+typedef struct { CFE_MSG_TelemetryHeader_t TelemetryHeader; SeCommands Payload; double ExecUs; } SpOutMsg_t;
+typedef struct { CFE_MSG_CommandHeader_t CommandHeader; SpPlanReq_t Payload; } SpPlanCmd_t;
+typedef struct { CFE_MSG_TelemetryHeader_t TelemetryHeader; SePlan Plan; double ExecUs; } SpPlanMsg_t;
 typedef struct { CFE_MSG_TelemetryHeader_t TelemetryHeader; SpAck_t Payload; } SpAckMsg_t;
 typedef struct { CFE_MSG_CommandHeader_t CommandHeader; } SpNoArgsCmd_t;
 typedef struct { CFE_MSG_CommandHeader_t CommandHeader; SeParams Payload; } SpLoadParamsCmd_t;

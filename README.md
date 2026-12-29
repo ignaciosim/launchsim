@@ -100,7 +100,7 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [One flight from liftoff to the stop (17.5)](#175-one-flight-from-liftoff-to-the-stop)
     - [Planning on board (17.6)](#176-planning-on-board-the-vehicle-finds-its-own-way-home)
 18. [The flight software as a flight program: cFS (step 15)](#18-the-flight-software-as-a-flight-program-cfs-step-15)
-19. [Processor in the loop: the flight software on an emulated LEON3 (step 15)](#19-processor-in-the-loop-the-flight-software-on-an-emulated-leon3-step-15)
+19. [Processor in the loop: the flight software on an emulated LEON3 (step 15)](#19-processor-in-the-loop-the-flight-software-on-an-emulated-leon3-step-15); [its execution budget](#197-the-execution-budget-how-much-of-the-leon3-does-a-cycle-take)
 
 ---
 
@@ -206,6 +206,7 @@ and it stops with an error if the library's data structures no longer match the 
 | `cfs/apps/sp_io/`, `cfs/apps/sp_gnc/` | The cFS applications: the I/O card (with the wire ICD `sp_icd.h` and the bus messages `sp_msgs.h`) and the deorbit and entry flight software |
 | `build_pil.sh`, `cfs/pil/`, `cfs/psp/net_leon3_rtems/` | The LEON3 build (RCC, RTEMS 5), the Renode machine script and the run script (private network namespace, no root), the network module (chapter 19) |
 | `lv/pil_compare.py` | The LEON3 run against the in-process run: the divergence figure (19.4) |
+| `lv/pil_budget.py` | The execution budget from the flight computer's own clock: instructions per cycle on the LEON3, the guidance spike, the planner (19.7) |
 | `lv/spcfs.py` | The simulator's side of the cFS link: a drop-in replacement for the in-process flight software (`--cfs`) |
 | `lv/sp_chain_plot.py` | The figure of the whole chain from liftoff to the stop (17.5) |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
@@ -4615,12 +4616,118 @@ python3 lv/pil_compare.py                         # the comparison with an in-pr
 `run_pil.sh` creates the TAP device inside a private user and network namespace (`unshare -rn`), boots Renode with
 the image, waits for SP_IO, runs the command in the same namespace, and stops the emulator.
 
-### 19.6 What is next
+### 19.6 The deorbit planner on the flight computer
 
-- **The execution budget.** How many instructions does one cycle take on the LEON3, and how much of a 60 Hz frame
-  (16.7 ms) is that? Renode can count instructions per task (autoland's 11.7 measured 2.7 % of its 50 Hz frame).
-  The planner (17.6) is the interesting one: about a million floating-point operations, a background task.
-- **TAEM and landing into SP_GNC**, and the planner as SP_PLAN (18.5): then the whole return, from the burn to the
-  stop, runs on the LEON3.
-- **A real scheduler.** In lock-step the simulator sets the pace; a flight computer runs from its own clock, and on
-  a LEON3 the frame budget is real.
+Until now `--onboard` (17.6) ran the planner in the simulator's process, even when the rest of the flight software
+ran under cFS. Now it runs where it belongs: with `--cfs` or `--pil`, the simulator sends a plan request (wire type
+`SP_W_PLAN`, ICD version 2, carrying the navigation state and the planner's settings), SP_IO hands it to SP_GNC as a
+command (`SP_GNC_PLAN_CC`), SP_GNC runs `SE_PlanDeorbit` against its parameter table and publishes the plan
+(`SP_GNC_PLAN_MID`), with an event (`deorbit plan found: pass 0, ignition t 878.1 s, 4 evaluations`), and SP_IO
+returns it. The planner runs inside SP_GNC's task, between two cycles: lock-step allows it; a flight program would
+give it a background task (19.7). SP_IO waits up to 60 s for it instead of the usual 3 s.
+
+The plan computed on the LEON3 gives the same ignition time as the in-process one (878.1 s after the start of the
+simulation), and the return flown with it lands as before: touchdown 164 m past the threshold, sink 1.15 m/s, stop
+1034 m. The ICD change leaves the cFS-on-x86 run byte-identical to the in-process one (18.3).
+
+### 19.7 The execution budget: how much of the LEON3 does a cycle take?
+
+Chapter 19 so far showed that the flight software computes the same things on the LEON3. A flight computer also has
+to compute them **in time**: 60 cycles a second, each finished well within its 16.7 ms frame, alongside everything
+else the processor does.
+
+**Measuring on board.** The flight software times itself with its own clock (`OS_GetLocalTime`, 1 µs):
+
+- SP_GNC around `SE_Step`: the algorithm alone;
+- SP_IO from the moment the sensor packet is received to the moment the commands leave: the whole frame, including
+  the software bus, two task switches, and whatever interrupts ran meanwhile.
+
+Both numbers travel back with the commands (ICD version 2: a `SpTiming_t` after `SeCommands`), and the simulator
+logs them per cycle (`timing.csv`). The same code measures on x86 and on the LEON3.
+
+**What the LEON3's clock measures.** In Renode, time is *virtual*: it advances with the executed instructions, at
+the CPU model's nominal 100 MIPS. One microsecond on the LEON3's clock is therefore **100 instructions**. That makes
+the clock an instruction counter, which is what is wanted. It is not a cycle counter: Renode executes every
+instruction exactly but models no pipeline, caches or memory waits (19.1).
+
+One catch, found on the first try: Renode advances its timers once per **global quantum**, 100 µs by default, so
+every measurement came out as 0, 100, 200 µs and so on. The run script now takes the quantum as a setting
+(`PIL_QUANTUM=1e-6`, in `leon3.resc`). At 1 µs the clock resolves 100 instructions, and the emulation runs 3.5 times
+slower: 22 minutes for the return instead of 6. (autoland used Renode hooks on instruction addresses instead: exact,
+but at 8 hours per 6-minute approach it would take days here.) The clock calls themselves cost a few hundred
+instructions, in the noise.
+
+**The result,** the whole on-board-planned return (burn, entry, glide, TAEM, landing):
+
+![The execution budget on the LEON3](docs/pil_budget.png)
+
+*Instructions per `SE_Step` on the LEON3, cycle by cycle. The lines are a whole 60 Hz frame at two processor speeds.*
+
+| | Median | 99th percentile | Largest |
+|---|---:|---:|---:|
+| `SE_Step`, a 60 Hz cycle (navigation, attitude control, surface and jet commands) | 8 500 to 9 200 instructions, by mode | 9 400 to 10 900 | 56 300 |
+| `SE_Step`, a 1 Hz guidance cycle before the glide | 11 000 | | |
+| `SE_Step`, a 1 Hz guidance cycle in the glide | **about 970 000** | 988 700 | 1 010 600 |
+| The whole frame, sensor packet in to commands out | 40 300 | 63 900 | 1 066 300 |
+| The deorbit planner, once (17.6) | 14.4 million | | |
+
+Four things stand out.
+
+1. **cFS is most of an ordinary frame.** `SE_Step` is about 9 000 of the frame's 40 000 instructions; the other
+   31 000 are the software bus, the pipes and the task switches of 18.2. autoland found the same (33 000 per frame,
+   its control law 6 % of it). The middleware sets the floor of the budget.
+2. **The trigonometry dominates `SE_Step`.** The LEON3 has a hardware FPU (the image uses `fmuld`, `fdivd`, and an
+   inline `fsqrtd`), but `sin`, `cos`, `atan2`, `asin` and `acos` are software routines in RTEMS's maths library,
+   newlib: 31 `sin` and `cos` call sites in `SE_Step` alone, each of order a hundred instructions or more.
+3. **The clock interrupt shows up.** About 0.8 % of the steps take about 17 000 instructions instead of about
+   9 000. That matches the chance that RTEMS's 100 Hz tick falls inside a 90 µs step (0.9 %): the tick costs about
+   8 000 instructions. Rarer steps of 30 000 to 56 000 instructions catch other system activity (the 1 Hz cFE
+   time and housekeeping messages, the network task). A per-task measurement always includes what preempted it.
+4. **The glide guidance is the budget's problem.** Once a second in the glide, guidance finds the range factor by
+   bisection: 30 halvings, each evaluating the range prediction, a 41-point integration over velocity (17.2). That
+   is about 1 230 drag-profile evaluations, about a million instructions, a hundred times an ordinary cycle.
+
+**From instructions to time** (the bracket of autoland's 11.7, since the emulator has no cycle model: a real LEON3
+needs 1 to 2 cycles per instruction, and runs at 50 to 100 MHz):
+
+| Instructions | 100 MHz, 1 cycle per instruction | 50 MHz, 2 cycles per instruction |
+|---|---:|---:|
+| An ordinary frame, 40 300 | 0.4 ms (2 % of 16.7 ms) | 1.6 ms (10 %) |
+| A glide-guidance frame, about 1 020 000 | 10.2 ms (61 %) | **41 ms (2.4 frames)** |
+| The deorbit planner, 14.4 million | 0.14 s | 0.58 s |
+
+On a fast LEON3 the flight software as written fits, with 39 % left in its worst frames. On a slow one, the glide
+guidance overruns its frame by more than two frames, once a second: the 60 Hz attitude control would stall for
+40 ms every second during the most demanding phase of the flight. In lock-step simulation that is invisible (the
+simulator waits for the flight computer); on a flight computer it is a missed deadline. This is what a PIL budget
+is for. The algorithm is right, and the MIL, SIL and PIL runs all land, yet the software is not flyable on a slow
+processor as structured.
+
+The two classic remedies, both for a later step:
+
+- **Take guidance out of the 60 Hz task.** Real flight software runs its loops in rate groups: the Shuttle's
+  entry guidance ran at about 0.5 Hz, below the flight control at 25 Hz, in a lower-priority task that can be
+  preempted. Guidance then has a whole second (or two) to finish, and the attitude loop keeps its deadline. The
+  cFS shape is a separate application or task, scheduled by SCH, publishing the bank command on the software bus.
+- **Make it cheaper.** Bisection to 30 halvings resolves the range factor to one part in a billion; the range
+  prediction is smooth and nearly proportional to 1/k, so a secant or Newton step from last second's k would
+  converge in 2 to 3 predictions, a tenth of the cost. (Any change to guidance changes the trajectory, so the
+  campaigns of 17.4 would be rerun.)
+
+The planner, at 0.6 s even on a slow LEON3, is no problem: it runs once, minutes before the burn, and belongs in a
+background task (here it runs inside SP_GNC between two cycles, which lock-step allows).
+
+```bash
+PIL_QUANTUM=1e-6 cfs/pil/run_pil.sh python3 lv/sp_mission.py --pil --onboard --out results/cfs_pil_ob   # about 25 min
+python3 lv/sp_mission.py --cfs --onboard --out results/cfs_sil_ob     # the same on x86 (cFS), for comparison
+python3 lv/pil_budget.py                                              # the tables above and docs/pil_budget.png
+```
+
+### 19.8 What is next
+
+- **Guidance out of the 60 Hz task** (19.7): a guidance task or application at 1 Hz, below the attitude loop, or a
+  cheaper range-factor solver. Then the budget closes on a slow LEON3 too.
+- **TAEM and landing into SP_GNC**, and the planner as a background task (18.5): then the whole return, from the burn
+  to the stop, runs on the LEON3.
+- **A real scheduler.** In lock-step the simulator sets the pace; a flight computer runs from its own clock (SCH at
+  60 Hz), and the budget of 19.7 becomes deadlines that can be missed.
