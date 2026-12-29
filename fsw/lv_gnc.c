@@ -46,6 +46,9 @@ typedef struct {
 	double W[9];             /* J2000 -> launch inertial frame */
 	LvFdir fdir;
 	LvRcs rcs;
+	double bf_x[3][2][2], bf_y[3][2][2];   /* bending filter state: section, axis (pitch, yaw); direct form I */
+	double t_bf;
+	int bf_on;
 	int jets_fired;          /* jets fired in the last frame (the IMU's data this frame contains their push) */
 	double t_rcs;
 } LvState;
@@ -208,6 +211,19 @@ void LV_DefaultParams(LvParams *p)
 					p->jet_dir[j][2] = q < 2 ? sgn : 0.0;
 					p->jet_F[j] = set ? 5.0 : 15.0;
 				}
+	}
+	p->bend_filt = 1;                    /* low-pass: robust to mode-frequency error, unlike the notches (README 4.12) */
+	p->bend_fc = 9.0;
+	p->bend_zeta = 0.7;
+	p->bend_zz = 0.1;
+	p->bend_zp = 0.5;
+	{   /* from the structural model (lv/flex.py, README 4.12): first bending mode vs stage-1 propellant */
+		static const double m[8] = {0.0, 463.0, 1110.0, 2313.0, 3700.0, 5550.0, 7400.0, 9250.0};
+		static const double fz[8] = {13.03, 12.09, 10.83, 9.20, 7.98, 7.02, 6.52, 6.31};
+		static const double f2[8] = {32.73, 27.81, 25.37, 24.20, 24.03, 23.46, 21.12, 18.29};
+		memcpy(p->bend_tab_m, m, sizeof(m));
+		memcpy(p->bend_tab_f, fz, sizeof(fz));
+		memcpy(p->bend_tab_f2, f2, sizeof(f2));
 	}
 	p->rcs_ideal = 0;
 	p->jet_tmin = 0.010;
@@ -567,6 +583,55 @@ static double dv_left(const LvParams *p, double m, double prop)
 }
 
 /* attitude: put body x on d (inertial); roll body y on the plane normal. Gimbal and reaction-jet commands. */
+/* a second-order section H(s) = (n2 s^2 + n1 s + n0) / (s^2 + d1 s + d0), by the bilinear transform prewarped at w0,
+ * applied to u with state x (inputs), y (outputs) */
+static double biquad(double n2, double n1, double n0, double d1, double d0, double w0, double dt, double u, double *x, double *y)
+{
+	double K = w0 / tan(w0 * dt / 2.0), K2 = K * K;
+	double a0 = K2 + d1 * K + d0;
+	double b0 = (n2 * K2 + n1 * K + n0) / a0, b1 = 2.0 * (n0 - n2 * K2) / a0, b2 = (n2 * K2 - n1 * K + n0) / a0;
+	double a1 = 2.0 * (d0 - K2) / a0, a2 = (K2 - d1 * K + d0) / a0;
+	double out = b0 * u + b1 * x[0] + b2 * x[1] - a1 * y[0] - a2 * y[1];
+	x[1] = x[0];
+	x[0] = u;
+	y[1] = y[0];
+	y[0] = out;
+	return out;
+}
+
+/* predicted mode frequency [Hz] from the propellant left in stage 1 (table interpolation) */
+static double bend_freq(const LvParams *p, const double *tab, double prop)
+{
+	int k;
+	for (k = 0; k < 7; k++)
+		if (prop <= p->bend_tab_m[k + 1]) {
+			double a = clamp((prop - p->bend_tab_m[k]) / (p->bend_tab_m[k + 1] - p->bend_tab_m[k]), 0.0, 1.0);
+			return tab[k] + a * (tab[k + 1] - tab[k]);
+		}
+	return tab[7];
+}
+
+/* the bending filter: a cascade of sections on the moment command, so the loop doesn't feed the bending modes the
+ * gyros pick up. Low-pass: attenuates everything above its corner (gain stabilization). Notches: cut a band around
+ * each mode's predicted frequency, which moves as propellant burns (the table is mission data) */
+static double bend_filter(LvState *st, const LvParams *p, const LvSensors *s, int ax, double u, double dt)
+{
+	double w, f_nyq = 0.45 / dt;
+	if (p->bend_filt & 1) {
+		w = 2.0 * M_PI * fmin(p->bend_fc, f_nyq);
+		u = biquad(0.0, 0.0, w * w, 2.0 * p->bend_zeta * w, w * w, w, dt, u, st->bf_x[0][ax], st->bf_y[0][ax]);
+	}
+	if (p->bend_filt & 2) {
+		w = 2.0 * M_PI * fmin(bend_freq(p, p->bend_tab_f, s->prop[0]), f_nyq);
+		u = biquad(1.0, 2.0 * p->bend_zz * w, w * w, 2.0 * p->bend_zp * w, w * w, w, dt, u, st->bf_x[1][ax], st->bf_y[1][ax]);
+	}
+	if (p->bend_filt & 4) {
+		w = 2.0 * M_PI * fmin(bend_freq(p, p->bend_tab_f2, s->prop[0]), f_nyq);
+		u = biquad(1.0, 2.0 * p->bend_zz * w, w * w, 2.0 * p->bend_zp * w, w * w, w, dt, u, st->bf_x[2][ax], st->bf_y[2][ax]);
+	}
+	return u;
+}
+
 static void attitude(LvState *st, const LvParams *p, const LvSensors *s, LvCommands *c, int eng)
 {
 	double xb[3] = {1.0, 0.0, 0.0}, xi[3], e_i[3], e_b[3], yb[3] = {0.0, 1.0, 0.0}, yi[3], er_i[3], cang, ang, sang;
@@ -601,6 +666,22 @@ static void attitude(LvState *st, const LvParams *p, const LvSensors *s, LvComma
 	wcmd = clamp(wn / (2.0 * p->zeta) * e_b[2], -rmax, rmax);
 	ax = 2.0 * p->zeta * wn * (wcmd - s->w[2]);
 	mz = s->inertia[2] * ax;
+	if (eng == 0 && T > 100.0 && p->bend_filt) {    /* stage 1 steering: bending filter on the commands */
+		double dt = s->t - st->t_bf;
+		if (!st->bf_on || dt <= 0.0 || dt > 0.1) {        /* (re)start at steady state on the current command */
+			int a, i, sec;
+			for (sec = 0; sec < 3; sec++)
+				for (a = 0; a < 2; a++)
+					for (i = 0; i < 2; i++)
+						st->bf_x[sec][a][i] = st->bf_y[sec][a][i] = a ? mz : my;
+			st->bf_on = 1;
+		} else {
+			my = bend_filter(st, p, s, 0, my, dt);
+			mz = bend_filter(st, p, s, 1, mz, dt);
+		}
+		st->t_bf = s->t;
+	} else
+		st->bf_on = 0;
 	if (T > 100.0 && l > 0.1) {
 		/* JSBSim engine angles: M_y = -T l sin(pitch), M_z = -T l sin(yaw) */
 		c->gimbal[eng][0] = asin(clamp(-my / (T * l), -sin(p->gimbal_max), sin(p->gimbal_max)));

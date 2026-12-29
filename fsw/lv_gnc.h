@@ -157,6 +157,12 @@ typedef struct {
 	double jet_tmin, rcs_wf;         /* minimum on-time [s]; net-force weight in selection [m] */
 	int fd_jet, fd_jet_win, fd_jet_persist;
 	double fd_jet_thr;               /* stuck-open threshold [N m] */
+	/* bending filter (step 8): on the pitch and yaw moment commands while stage 1's engines steer */
+	int bend_filt;                   /* sections, bits: 1 low-pass, 2 notch on mode 1, 4 notch on mode 2 (0: none) */
+	double bend_fc, bend_zeta;       /* low-pass corner [Hz] and damping */
+	double bend_zz, bend_zp;         /* notch: zero damping (depth) and pole damping (width) */
+	double bend_tab_m[8], bend_tab_f[8];   /* mission data: predicted first-mode frequency [Hz] vs stage-1 propellant [kg] */
+	double bend_tab_f2[8];                 /* ... and the second mode's [Hz] */
 } LvParams;
 
 int LV_ParamsSize(void);

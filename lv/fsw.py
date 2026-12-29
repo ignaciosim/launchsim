@@ -49,7 +49,8 @@ class Params(ctypes.Structure):
 	            ("fd_win", I * 2), ("fd_thr_g", D * 2), ("fd_thr_a", D * 2), ("fd_persist", I), ("fd_stuck_n", I), ("fd_rate_max", D), ("fd_acc_max", D), ("st_age_max", D), ("st_xgate", D), ("st_hold", D),
 	            ("nav_coast", I),
 	            ("rcs_ideal", I), ("jet_pos", (D * 3) * N_JET), ("jet_dir", (D * 3) * N_JET), ("jet_F", D * N_JET), ("jet_tmin", D), ("rcs_wf", D),
-	            ("fd_jet", I), ("fd_jet_win", I), ("fd_jet_persist", I), ("fd_jet_thr", D)]
+	            ("fd_jet", I), ("fd_jet_win", I), ("fd_jet_persist", I), ("fd_jet_thr", D),
+	            ("bend_filt", I), ("bend_fc", D), ("bend_zeta", D), ("bend_zz", D), ("bend_zp", D), ("bend_tab_m", D * 8), ("bend_tab_f", D * 8), ("bend_tab_f2", D * 8)]
 
 
 MODES = ["PAD", "VERTICAL", "KICK", "GRAVITY_TURN", "STAGING", "PEG", "SEP2", "COAST", "CIRC", "ORBIT"]

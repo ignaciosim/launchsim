@@ -763,6 +763,223 @@ def sketch_engines(path):
     plt.close(fig)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# 7-9. Bending and slosh (README 4.12)
+
+def _flex():
+    import sys
+    sys.path.insert(0, os.path.join(HERE, "..", "lv"))
+    import flex
+    return flex
+
+
+def _segments(prop1_frac=1.0):
+    """the lift-off stack's mass distribution, as lv/flex.py builds it from JSBSim (README 4.1 masses)"""
+    fl = _flex()
+    seg = [(1.0, 2.0, 150.0), (0.0, 3.2, 50.0), (2.0, 3.2, 40.0), (2.4, 3.2, 20.0), (3.2, 6.1, 250.0),
+           (6.1, 16.6, 0.67 * 950.0), (16.6, 18.0, 0.33 * 950.0)]
+    for k, m in (("o1", 6529.0 * prop1_frac), ("f1", 2721.0 * prop1_frac), ("o2", 1518.0), ("f2", 632.0)):
+        it, prop, s_aft, st = fl.TANKS[k]
+        if m > 1:
+            seg.append((s_aft - m / fl.RHO[prop] / fl.A_TANK, s_aft, m))
+    return seg
+
+
+def chart_modes(path):
+    fl = _flex()
+    S = fl.Structure()
+    fig, axs = plt.subplots(1, 2, figsize=(13, 4.6), gridspec_kw={"width_ratios": [1.6, 1]})
+    ax = axs[0]
+    for frac, ls, lab in ((1.0, "-", "lift-off"), (0.05, (0, (4, 2)), "near burnout")):
+        S.nodes, S.w, S.phi = S.solve_modes(_segments(frac))
+        ss = np.linspace(0, 18, 300)
+        ph = np.array([S.phi_at(x)[0] for x in ss])
+        for i, c in ((0, BLUE), (1, ORANGE)):
+            ax.plot(ss, ph[:, i] / np.abs(ph[:, i]).max(), color=c, lw=2, ls=ls,
+                    label="mode %d, %s (%.1f Hz)" % (i + 1, lab, S.w[i] / 2 / math.pi))
+    ax.axhline(0, color=STRUCT, lw=0.8)
+    for x, t in ((fl.S_IMU, "IMU"), (18.0, "gimbal")):
+        ax.axvline(x, color=INK2, lw=0.9, ls=":")
+        ax.text(x + 0.15, 1.08, t, color=INK, fontsize=9)
+    ax.set_xlabel("station from the nose [m]", color=INK)
+    ax.set_ylabel("lateral deflection (normalized)", color=INK)
+    ax.set_ylim(-1.15, 1.2)
+    ax.legend(fontsize=8.5, frameon=False, loc="lower left", ncol=2)
+    ax.set_title("Mode shapes of the stack, free-free", color=INK, fontsize=11, loc="left")
+    ax = axs[1]
+    fr = np.linspace(0, 1, 15)
+    f1, f2 = [], []
+    for x in fr:
+        _, w, _ = S.solve_modes(_segments(x))
+        f1.append(w[0] / 2 / math.pi)
+        f2.append(w[1] / 2 / math.pi)
+    m = fr * 9250
+    ax.plot(m, f1, color=BLUE, lw=2)
+    ax.plot(m, f2, color=ORANGE, lw=2)
+    ax.text(8800, f1[-1] * 0 + f1[0] - 2.2, "mode 1", color=INK, fontsize=9)
+    ax.text(8800, f2[0] + 1.5, "mode 2", color=INK, fontsize=9)
+    ax.axhline(9.0, color=INK2, lw=1, ls=(0, (4, 2)))
+    ax.text(150, 9.6, "bending filter corner (9 Hz)", color=INK, fontsize=8.5)
+    ax.axhline(30.0, color=INK2, lw=1, ls=":")
+    ax.text(150, 30.6, "software Nyquist (30 Hz)", color=INK, fontsize=8.5)
+    ax.set_xlabel("stage-1 propellant left [kg]", color=INK)
+    ax.set_ylabel("frequency [Hz]", color=INK)
+    ax.invert_xaxis()
+    ax.set_ylim(0, 36)
+    ax.set_title("Frequencies as stage 1 burns", color=INK, fontsize=11, loc="left")
+    for a_ in axs:
+        a_.tick_params(colors=INK2, labelsize=9)
+        for sp in ("top", "right"):
+            a_.spines[sp].set_visible(False)
+        for sp in ("left", "bottom"):
+            a_.spines[sp].set_color(STRUCT)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+def sketch_flex(path):
+    """3D: the stack bent in its first two modes (exaggerated), and a tank's slosh with its spring-mass model"""
+    fl = _flex()
+    S = fl.Structure()
+    S.nodes, S.w, S.phi = S.solve_modes(_segments(1.0))
+    fig = plt.figure(figsize=(14, 7), dpi=110)
+    ax = fig.add_axes([0.0, 0.0, 0.62, 1.0], projection="3d")
+    _setup3(ax, 9.6, 12, -88, (9.0, 0.0, 0.0))
+    ss = np.linspace(0, 18, 120)
+    th = np.linspace(0, 2 * np.pi, 24)
+    for i, (dz, col, lab) in enumerate(((3.2, BLUE, "mode 1"), (-3.2, ORANGE, "mode 2"))):
+        ph = np.array([S.phi_at(x)[0][i] for x in ss])
+        dph = np.array([S.phi_at(x)[1][i] for x in ss])
+        defl = 1.6 * ph / np.abs(ph).max()
+        X, T = np.meshgrid(ss, th)
+        D = np.meshgrid(defl, th)[0]
+        ax.plot_surface(X, 0.6 * np.sin(T), dz + D + 0.6 * np.cos(T), color=col, alpha=0.35, linewidth=0)
+        ax.plot(ss, np.zeros_like(ss), np.full_like(ss, dz), color=STRUCT, lw=0.8, ls=(0, (4, 3)))
+        ax.text(-0.5, 0, dz + 2.2, "%s (%.1f Hz)" % (lab, S.w[i] / 2 / math.pi), fontsize=10, color=INK, weight="bold")
+        for x, t in ((fl.S_IMU, "IMU"), (18.0, "engine")):
+            k = np.argmin(abs(ss - x))
+            sl = -1.6 * dph[k] / np.abs(ph).max()     # displacement up the page vs station: the local axis tilt
+            v = np.array([-1.0, 0.0, -sl * -1.0])
+            v = 1.6 * v / np.linalg.norm(v)
+            p0 = np.array([x, 0, dz + defl[k]])
+            if t == "engine":
+                v = -v
+            ax.quiver(*p0, *v, color=INK, lw=1.6, arrow_length_ratio=0.2)
+            ax.text(*(p0 + v * 1.25 + np.array([0, 0, 0.35])), t, fontsize=9, color=INK, ha="center")
+    ax.text(9.0, 0, -6.4, "deflection exaggerated about 150x; arrows: the local axis an IMU or engine follows", fontsize=9,
+            color=INK2, ha="center")
+    # slosh
+    ax = fig.add_axes([0.6, 0.06, 0.4, 0.9], projection="3d")
+    _setup3(ax, 1.1, 14, -70, (0, 0, 0.0))
+    R, H = 0.57, 1.5
+    Z, T = np.meshgrid([-H / 2, H / 2], th)
+    ax.plot_surface(R * np.cos(T), R * np.sin(T), Z, color=STRUCT, alpha=0.18, linewidth=0)
+    tilt = 0.22
+    rr, tt = np.meshgrid(np.linspace(0, R, 8), np.linspace(0, 2 * np.pi, 40))
+    xs, ys = rr * np.cos(tt), rr * np.sin(tt)
+    ax.plot_surface(xs, ys, 0.1 + tilt * xs, color=LOX, alpha=0.55, linewidth=0)               # free surface
+    Zl, Tl = np.meshgrid(np.linspace(-H / 2, 0.1, 2), th)
+    ax.plot_surface(0.985 * R * np.cos(Tl), 0.985 * R * np.sin(Tl), Zl + 0 * Tl, color=LOX, alpha=0.18, linewidth=0)
+    # equivalent: fixed mass + sloshing mass on springs
+    ax.scatter([0.16], [0], [0.0], s=260, color=ORANGE, depthshade=False, zorder=10)
+    for sgn in (1, -1):
+        xs_ = np.linspace(0.16 + sgn * 0.06, sgn * R, 40)
+        ax.plot(xs_, 0.03 * np.sin(np.linspace(0, 10 * np.pi, 40)), np.full(40, 0.0), color=INK, lw=1.2)
+    ax.scatter([0], [0], [-0.45], s=420, color=INK2, depthshade=False)
+    ax.quiver(0, 0, -1.15, 0, 0, 0.32, color=INK2, lw=1.2, arrow_length_ratio=0.25)
+    ax.text(0.08, 0, -1.2, "thrust acceleration\n(sets the spring)", fontsize=8.5, color=INK)
+    ax.text(0.0, 0, 0.85, "the free surface rocks\n(first lateral mode)", fontsize=9, color=INK, ha="center")
+    ax.text(0.3, 0, 0.22, "sloshing mass m1\non a spring", fontsize=9, color=INK)
+    ax.text(0.12, 0, -0.62, "fixed mass\n(moves with the tank)", fontsize=9, color=INK)
+    ax.text2D(0.05, 0.97, "Slosh and its model", transform=ax.transAxes, fontsize=11, color=INK, weight="bold")
+    fig.text(0.02, 0.72, "Bending: the stack's first two modes", fontsize=11, color=INK, weight="bold")
+    plt.imsave(path, _grab(fig, pad=16))
+
+
+def chart_flex_instability(path, csv_off, csv_on):
+    import csv as _csv
+
+    def load(p):
+        r = list(_csv.DictReader(open(p)))
+        return np.array([float(x["t_s"]) for x in r]), np.array([float(x["flex_rate_dps"]) for x in r]), \
+            np.array([float(x["gimbal_pitch_deg"]) for x in r])
+    fig, axs = plt.subplots(2, 1, figsize=(10, 5.6), sharex=True)
+    for (p_, c, lab) in ((csv_off, ORANGE, "no bending filter"), (csv_on, BLUE, "9 Hz low-pass (default)")):
+        t, fr, g = load(p_)
+        k = t <= 25
+        axs[0].plot(t[k], fr[k], color=c, lw=1.6, label=lab)
+        axs[1].plot(t[k], g[k], color=c, lw=0.8, label=lab)
+    axs[0].set_ylabel("flex rate at the IMU, |pitch, yaw| [deg/s]", color=INK)
+    axs[1].set_ylabel("pitch gimbal [deg]", color=INK)
+    axs[1].set_xlabel("time from lift-off [s]", color=INK)
+    axs[0].legend(fontsize=9, frameon=False)
+    axs[0].set_title("The first 25 s with bending and slosh: without the filter the loop feeds the second mode",
+                     color=INK, fontsize=10.5, loc="left")
+    for a_ in axs:
+        a_.tick_params(colors=INK2, labelsize=9)
+        for sp in ("top", "right"):
+            a_.spines[sp].set_visible(False)
+        for sp in ("left", "bottom"):
+            a_.spines[sp].set_color(STRUCT)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+def chart_bend_filter(path):
+    """gain and phase of the bending-filter options against where the modes are during stage 1"""
+    f = np.logspace(-1, np.log10(30), 600)
+    s_ = 2j * np.pi * f
+
+    def lp(fc, z=0.7):
+        w = 2 * np.pi * fc
+        return w * w / (s_ ** 2 + 2 * z * w * s_ + w * w)
+
+    def notch(f0, zz=0.1, zp=0.5):
+        w = 2 * np.pi * f0
+        return (s_ ** 2 + 2 * zz * w * s_ + w * w) / (s_ ** 2 + 2 * zp * w * s_ + w * w)
+    cases = ((lp(9.0), BLUE, "-", "low-pass, 9 Hz (default)"),
+             (notch(6.3) * notch(18.3), ORANGE, "-", "notches on modes 1 and 2, as at lift-off"),
+             (lp(2.0), INK2, (0, (4, 2)), "low-pass, 2 Hz (too slow: loses the vehicle)"))
+    fig, axs = plt.subplots(2, 1, figsize=(10.5, 6.4), sharex=True, gridspec_kw={"height_ratios": [1.6, 1]})
+    for ax in axs:
+        ax.axvspan(6.3, 13.0, color=BLUE, alpha=0.08, lw=0)
+        ax.axvspan(18.3, 30, color=ORANGE, alpha=0.08, lw=0)
+        ax.axvline(0.4, color=INK2, lw=0.9, ls=":")
+    for H, c, ls, lab in cases:
+        axs[0].semilogx(f, 20 * np.log10(np.abs(H)), color=c, lw=2, ls=ls, label=lab)
+        axs[1].semilogx(f, np.degrees(np.unwrap(np.angle(H))), color=c, lw=2, ls=ls)
+    axs[0].text(6.5, 3.5, "mode 1 during\nstage 1", color=INK, fontsize=8.5)
+    axs[0].text(18.8, 3.5, "mode 2 during\nstage 1", color=INK, fontsize=8.5)
+    axs[0].text(0.42, 3.0, "rigid-body loop (0.4 Hz)", color=INK, fontsize=8.5)
+    axs[0].set_ylim(-36, 9)
+    axs[0].set_ylabel("gain [dB]", color=INK)
+    axs[0].legend(fontsize=8.5, frameon=False, loc="lower left")
+    axs[1].set_ylabel("phase [deg]", color=INK)
+    axs[1].set_ylim(-190, 100)
+    axs[1].set_xlabel("frequency [Hz]", color=INK)
+    lag = -np.degrees(np.angle(lp(9.0)[np.argmin(abs(f - 0.4))]))
+    axs[1].annotate("9 Hz: %.0f deg of lag at 0.4 Hz" % lag, xy=(0.4, -lag), xytext=(0.12, -95), fontsize=8.5, color=INK,
+                    arrowprops=dict(arrowstyle="-", color=INK2, lw=0.8))
+    lag2 = -np.degrees(np.angle(lp(2.0)[np.argmin(abs(f - 0.4))]))
+    axs[1].annotate("2 Hz: %.0f deg" % lag2, xy=(0.4, -lag2), xytext=(0.12, -150), fontsize=8.5, color=INK,
+                    arrowprops=dict(arrowstyle="-", color=INK2, lw=0.8))
+    axs[0].set_title("The bending filter's options: gain where the modes are, phase where the rigid loop is",
+                     color=INK, fontsize=10.5, loc="left")
+    for a_ in axs:
+        a_.tick_params(colors=INK2, labelsize=9)
+        for sp in ("top", "right"):
+            a_.spines[sp].set_visible(False)
+        for sp in ("left", "bottom"):
+            a_.spines[sp].set_color(STRUCT)
+    axs[1].set_xticks([0.1, 0.4, 1, 2, 5, 10, 20, 30])
+    axs[1].set_xticklabels(["0.1", "0.4", "1", "2", "5", "10", "20", "30"])
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     schematic_system(os.path.join(HERE, "struct_schematic.png"))
     diagram_avionics(os.path.join(HERE, "struct_avionics.png"))
@@ -770,4 +987,10 @@ if __name__ == "__main__":
     sketch_metal_tank(os.path.join(HERE, "struct_metal_tank.png"))
     sketch_composite(os.path.join(HERE, "struct_composite.png"))
     sketch_engines(os.path.join(HERE, "struct_engines.png"))
+    chart_modes(os.path.join(HERE, "struct_modes.png"))
+    sketch_flex(os.path.join(HERE, "struct_flex.png"))
+    chart_bend_filter(os.path.join(HERE, "struct_bend_filter.png"))
+    import sys as _sys
+    if len(_sys.argv) > 2:                     # the instability chart from two flights: no filter, default filter
+        chart_flex_instability(os.path.join(HERE, "struct_flex_instability.png"), _sys.argv[1], _sys.argv[2])
     print("written to", HERE)

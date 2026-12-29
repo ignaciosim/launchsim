@@ -22,6 +22,7 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 5 | Avionics: IMU and star tracker modelled as real units (raw messages, mountings, time tags, status), sensor processing, strapdown navigation with a 15-state stellar-inertial Kalman filter; guidance flies on the estimate | Inclination error 0.004° mean (navigation-grade IMU + star tracker) against 0.019° with the IMU alone (5 draws each) |
 | 6 | Redundancy and FDIR: three IMUs, two star trackers, fault injection on any unit; checks, a two-level cross-channel vote, mid-value selection, tracker-to-tracker arbitration, degraded mode, event log | 15 injected faults: every single-unit fault handled with the orbit unchanged (within 0.6 km); undetectable ones flown through; the single-tracker case shows the single-string risk |
 | 7 | Reaction jets modelled individually: 16 jets as forces at their places, jet selection, pulse modulation, latch valves, jet faults; jet FDIR by momentum residuals, and a latch-valve isolation search on stage 2 | Same orbit (499.2 × 501.5 km) with no false alarms; 6 jet faults all isolated to the right jet (within 1–4 s, or when first needed) with the orbit unchanged; jet propellant 0.09 kg cold gas + 0.03 kg hydrazine |
+| 8 | Bending modes and propellant slosh: the stack as a flexible beam (first two modes, frequencies rising as stage 1 burns), spring-mass slosh in the four main tanks; a bending filter in the flight software | Without the filter, the attitude loop excites the second bending mode (19 Hz) into a limit cycle (9 mm at the nose, 7.7°/s at the IMU); a 9 Hz low-pass cures it, also with the stack 25 % softer or 30 % stiffer than predicted, where tuned notches fail. Same orbit, 499.3 × 501.6 km with stellar navigation |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
@@ -52,6 +53,7 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
 4. [The vehicle model](#4-the-vehicle-model)
    - [Reaction jets: where they go and how they are sized (4.5)](#45-reaction-jets)
    - [How the vehicle is built: system schematic, structure, manufacturing (4.6–4.11)](#46-the-vehicle-as-a-system-what-is-inside)
+   - [Bending and slosh, and the bending filter (4.12)](#412-bending-and-slosh-step-8)
 5. [The flight software](#5-the-flight-software)
 6. [Avionics: sensors, navigation, FDIR and reaction jets](#6-avionics-sensors-navigation-fdir-and-reaction-jets)
 7. [The simulation harness](#7-the-simulation-harness)
@@ -100,6 +102,8 @@ its target, the third line ends with `PEG WAS PROPELLANT-LIMITED (target out of 
     PYTHONPATH=.pylib python3 lv/fly.py --set g_max=0 q_max=0 q_blend=0 --out results/step3   # step 3 behaviour: no throttling, no blend
     PYTHONPATH=.pylib python3 lv/fly.py --alt 500 --peri 0 --out results/short   # an impossible target: watch the guard
     PYTHONPATH=.pylib python3 lv/fly.py --nav stellar                  # fly on IMU + star tracker instead of truth (chapter 6)
+    PYTHONPATH=.pylib python3 lv/fly.py --struct both                  # flexible stack and sloshing propellant (4.12)
+    PYTHONPATH=.pylib python3 lv/fly.py --struct both --set bend_filt=0 --tmax 30 --rec 0.004   # watch the bending instability
     python3 lv/plot.py results/x
 
 | Option | Default | Meaning |
@@ -110,6 +114,8 @@ its target, the third line ends with `PEG WAS PROPELLANT-LIMITED (target out of 
 | `--coast` | 60 | Keep simulating this long after the final burn [s]. With 5800 (one orbit) it also reports the altitude range over that orbit |
 | `--tmax` | 12000 | Hard stop [s] |
 | `--rec` | 0.5 | CSV record interval [s] (0.05 for a close look at a transient) |
+| `--struct` | rigid | Structural dynamics (4.12): `rigid`, `slosh`, `bending` or `both`. Rigid by default; `both` costs about a third more run time. The flight software's bending filter is on either way; `--set bend_filt=0` reproduces steps 1–7 exactly |
+| `--EI`, `--bend-zeta`, `--slosh-zeta` | 1.4e8, 0.01, 0.005 | Bending stiffness [N·m²], bending-mode damping, slosh damping (0.03 for baffled tanks) |
 | `--set name=value ...` | | Override any flight-software parameter (see [5.6](#56-parameters)) |
 | `--out` | results/electron | Output folder (`trajectory.csv`, `summary.txt`) |
 
@@ -132,9 +138,10 @@ and it stops with an error if the library's data structures no longer match the 
 | `build.sh` | Compiles the flight software into a shared library with strict warnings-as-errors flags |
 | `lv/fsw.py` | Python binding of the library (ctypes): the C structures mirrored in Python |
 | `lv/fly.py` | The simulation harness. It runs JSBSim, models the avionics units (IMU, star tracker, reaction jets), feeds the flight software and applies its commands, then records and reports |
+| `lv/flex.py` | Structural dynamics for the harness: the stack's bending modes (a beam finite-element model rebuilt from the live masses) and spring-mass slosh in each tank (4.12) |
 | `lv/plot.py` | The overview plot |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
-| `docs/` | Images used by this README; `sketches.py` draws the 3D sketches (and, with `--latch CSV`, the isolation-search chart); `structure.py` draws the structure and system figures of 4.6–4.10 |
+| `docs/` | Images used by this README; `sketches.py` draws the 3D sketches (and, with `--latch CSV`, the isolation-search chart); `structure.py` draws the structure and system figures of 4.6–4.10 and the bending and slosh figures of 4.12 |
 | `results/` | Outputs (gitignored) |
 
 This structure follows the autoland project's MIL ("model in the loop") pattern. The flight software is plain C with
@@ -751,7 +758,121 @@ already encapsulated in its fairing, joins last.
 masses, CGs and inertias. That is good enough for guidance, navigation and control of a rigid vehicle. It leaves out
 what structures add to the control problem: **bending modes** (the vehicle flexes; a gyro on a flexing body measures
 the flexing too), **slosh** (propellant moving in the tanks pushes the vehicle around) and the loads themselves (α·q
-is reported but not checked against a structural limit). Chapter 10 lists them as next steps.
+is reported but not checked against a structural limit). Since step 8, bending and slosh are modelled (4.12); the
+loads are still not checked.
+
+### 4.12 Bending and slosh (step 8)
+
+Until step 7 the vehicle was rigid. A real launcher bends, and its propellant moves. Neither matters much for the
+trajectory, but both matter a lot for the control loop. They are where classic TVC designs go wrong: a gyro on a
+bending stack measures the bending too, and a control loop that reacts to it can pump energy into the structure.
+Step 8 adds both to the plant (`lv/flex.py`, `--struct both`) and gives the flight software the filter that keeps
+them apart.
+
+![Bending and slosh](docs/struct_flex.png)
+
+*Left: the stack's first two bending modes at lift-off (deflection exaggerated about 150 times). The arrows show the
+local axis at the IMU and at the engine: in mode 2 the IMU's slope is about twice mode 1's. Right: slosh. The liquid's
+free surface rocks in the tank; the standard model replaces the liquid by a fixed mass and a sloshing mass on a spring
+whose stiffness is set by the thrust acceleration.*
+
+**Bending: the stack as a beam.** The vehicle is modelled as a free-free beam along its length:
+- *Mass:* rebuilt from JSBSim's live masses every half second. Dry masses are spread over their stations (4.7); each
+  liquid is a column at the aft end of its tank, so the distribution changes as the tanks drain.
+- *Stiffness:* one bending stiffness EI = 1.4·10⁸ N·m² for the whole stack, that of a 3 mm carbon-composite wall
+  of 0.6 m radius (E ≈ 70 GPa, EI = E·π·R³·t). Joints and skirts are softer in reality; `--EI` changes it.
+- *Modes:* a finite-element model (40 beam elements) gives the frequencies and shapes. The first two are kept, in
+  pitch and in yaw, with 1 % structural damping. Each is a mass on a spring in its own coordinate q:
+  `q'' + 2ζω q' + ω² q = Q`, where Q is the work the lateral forces do through the mode shape.
+
+![Mode shapes and frequencies](docs/struct_modes.png)
+
+*Left: the two mode shapes at lift-off and near stage-1 burnout. Right: the frequencies rise as stage 1 burns,
+because the beam keeps its stiffness but loses most of its mass: mode 1 from 6.3 to 13 Hz, mode 2 from 18 to 33
+Hz. Once stage 1 is gone, stage 2's short, stiff stack bends at 76 Hz, above what the 60 Hz software can see; the
+model leaves such modes out (a real IMU filters them before sampling).*
+
+What bending does, in the model:
+- **It tilts the engine.** The engine mount turns with the local slope of the stack. The thrust points a little off,
+  and that pushes the rigid vehicle and excites the modes in turn.
+- **It reaches the sensors.** The IMU, in the kick stage near the nose, turns with the local slope there. Its
+  gyros measure that rotation rate on top of the vehicle's, and its accelerometers the local lateral acceleration.
+  Navigation and attitude control see a vehicle that oscillates.
+- **The engine's side force excites it,** and so does slosh.
+
+**Slosh: a mass on a spring.** In each of the four main tanks, the liquid's first lateral sloshing mode is
+replaced by the standard **equivalent mechanical model**: a fixed mass that moves with the tank, and a sloshing mass
+m₁ on a spring near the free surface. For a cylindrical tank of radius R filled to depth h, with thrust acceleration a:
+
+    m₁ = m_liquid · 2R / (ξ (ξ² − 1) h) · tanh(ξ h / R),     ω² = (a ξ / R) · tanh(ξ h / R),     ξ = 1.841
+
+| Tank | Liquid depth | Sloshing mass m₁ | Slosh frequency |
+|---|---|---|---|
+| Stage-1 LOX, at lift-off | 5.6 m | 300 kg of 6 529 kg (5 %) | 1.1 Hz at 1.4 g, 1.9 Hz at 4.5 g |
+| Stage-1 kerosene, at lift-off | 3.3 m | 210 kg of 2 721 kg (8 %) | the same: once h > R it depends only on R and a |
+| Stage-2 LOX, full | 1.3 m | 300 kg of 1 518 kg (20 %) | the same |
+| Stage-2 LOX, near cutoff | 5 cm | 50 kg of 60 kg (83 %) | 0.4–0.8 Hz: a shallow puddle rocks slowly |
+
+Two consequences stand out. The slosh frequencies, 1–2 Hz, sit close to the attitude loop's 0.4 Hz, much closer
+than bending does. And as a tank drains, more and more of what is left sloshes. Bare tank walls damp slosh very
+little (ζ ≈ 0.005, the default); ring **baffles** raise that to 0.02–0.05 at the price of their mass (`--slosh-zeta`).
+Below about 1 m/s² of thrust acceleration (coasts) the model doesn't apply: the liquid floats rather than sloshes,
+and the model lets the motion settle.
+
+**How it is coupled to JSBSim.** JSBSim still flies a rigid vehicle that carries all the propellant. The harness adds:
+- *Slosh forces:* the force each sloshing mass exerts, as an external force at its station (`slosh_*` in
+  `electron.xml`). The sloshing masses' accelerations and the vehicle's response to their forces are solved together
+  each step; a lagged coupling ran away in stage 2 near cutoff, where the sloshing liquid is a large part of the
+  stage (9).
+- *Engine tilt:* the local slope at the gimbal, added to the engine angles JSBSim receives.
+- *Sensors:* the flex rotation and lateral velocity at the IMU, added to the IMU's increments (`--nav inertial` or
+  `stellar`) or to the sensed rates and specific force (truth navigation).
+
+**Why a control loop can shake its own vehicle.** Follow the signal around the loop:
+1. Mode 2 vibrates at 19 Hz. At the IMU the stack's slope swings back and forth, so the gyros read a 19 Hz rate
+   that the vehicle as a whole doesn't have.
+2. The attitude loop takes it for a real rate and commands a moment against it: a 19 Hz gimbal command.
+3. The gimbal swings the engine at 19 Hz. Its side force pushes on the beam where mode 2 has a large shape, and the
+   mode is driven again.
+
+Whether step 3 adds energy to the mode or takes it away depends on the **phase** of the whole chain at 19 Hz. That
+phase includes the gyro's position on the mode shape, the 60 Hz sampling, the actuator's 40 ms lag and the computing
+delay, and it is very hard to know well. If the loop's gain at 19 Hz is high enough and the phase is wrong, each cycle
+adds more energy than the 1 % structural damping removes, and the mode grows. Here it grew until the gimbal reached
+its rate limit: 30°/s is only 0.25° of amplitude at 19 Hz. The result was a **limit cycle**: 9 mm at the nose,
+7.7°/s at the gyros, and the gimbal shaking at 19 Hz by about 0.25° on top of slower swings of up to 1.4° (8.8). On a real vehicle that means an actuator worn out within
+minutes, fatigue in the structure, and an attitude estimate polluted by vibration. In the worst case the structure
+fails.
+
+**The flight software's answer: a bending filter.** The moment commands for pitch and yaw go through a filter before
+they become gimbal angles while stage 1 steers. The filter has to do two things at once:
+- **reduce the loop's response at the bending frequencies,** 6 to 33 Hz as stage 1 burns, and
+- **barely touch it at the rigid-body frequency,** 0.4 Hz. Phase lag there eats into the stability margin the loop
+  needs against the vehicle's aerodynamic instability (3.5) and against slosh, whose 1–2 Hz sits just above.
+
+`bend_filt` chooses the sections (bits, which can be combined):
+- **Low-pass** (bit 1, the default): second order, ζ 0.7, corner at 9 Hz. It costs about 4° of phase at 0.4 Hz and
+  takes 13 dB off at mode 2, together with about 140° of extra phase, which changes the sign of the feedback there.
+  It doesn't need to know where the modes are.
+- **Notches** (bits 2 and 4): a narrow cut at each mode's predicted frequency, moved as propellant burns. The
+  prediction is a table of frequency against stage-1 propellant, computed from the structural model and loaded as
+  mission data (`bend_tab_m`, `bend_tab_f`, `bend_tab_f2`). Notches cost almost no phase at low frequency, but they
+  are narrow: they work only if the structure is where the model says it is.
+
+![Bending filter frequency response](docs/struct_bend_filter.png)
+
+*Gain and phase of the filter options. Shaded: where modes 1 and 2 travel during stage 1. A low-pass must sit
+between the rigid loop (0.4 Hz) and slosh (1–2 Hz) on one side and the first bending mode on the other: at 9 Hz it
+leaves the low frequencies almost untouched. At 2 Hz it puts 16° of lag on the rigid loop and far more on slosh,
+and the slosh became unstable (8.8).*
+
+That squeeze, between slosh and the attitude loop below and bending above, is the core of launcher TVC design.
+Real programmes handle it with stability analysis (Nichols charts, gain and phase margins) at many points along the
+flight, with the structural frequencies dispersed by ±20–30 % because test data on a full stack only arrives late.
+launchsim checks by flying instead: 8.8 flies the filter options against a stack 25 % softer and 30 % stiffer than
+the model the notches were tuned on.
+
+---
 
 ---
 
@@ -920,6 +1041,9 @@ parameters, with no gain tables.
 
 The aerodynamic instability (3.5) acts as a disturbance that the TVC loop rejects.
 
+While stage 1 steers, the pitch and yaw moment commands go through the **bending filter** (4.12) before they become
+gimbal angles, so the loop doesn't feed the bending modes that the gyros pick up.
+
 ### 5.5 Throttle control
 
 One function serves stages 1 and 2. Each control cycle it takes the lowest of three throttle values and clips the
@@ -965,6 +1089,10 @@ All are in `LvParams` (see `lv_gnc.h`). Override any of them from the command li
 | `prop_reserve` | 10 kg | Stage-2 propellant the guidance leaves unburnt |
 | `m2_ign`, `thrust2` | 2662 kg, 25.8 kN | Stage-2 ignition mass and vacuum thrust, for the blend's prediction |
 | `q_blend`, `aq_blend`, `blend_rate` | 1 kPa, 5 deg·kPa, 1°/s | Blend: start below this q; α·q limit; ramp rate (`q_blend = 0` disables it) |
+| `bend_filt` | 1 | Bending filter sections on stage 1's pitch and yaw commands (4.12), bits: 1 low-pass, 2 notch on mode 1, 4 notch on mode 2; 0 disables it |
+| `bend_fc`, `bend_zeta` | 9 Hz, 0.7 | Low-pass corner and damping |
+| `bend_zz`, `bend_zp` | 0.1, 0.5 | Notch zero damping (depth) and pole damping (width) |
+| `bend_tab_m[8]`, `bend_tab_f[8]`, `bend_tab_f2[8]` | from `lv/flex.py` | Mission data for the notches: predicted mode-1 and mode-2 frequency [Hz] against stage-1 propellant [kg] |
 
 ---
 
@@ -1805,6 +1933,62 @@ What the table teaches:
 - **Some faults are accepted, on purpose.** A stage-2 jet that fails closed costs roll authority the other pairs
   have in plenty: undetected, and harmless.
 
+### 8.8 Step 8: bending and slosh
+
+Every run flies the full mission with `--struct both` unless noted (truth navigation unless noted; orbits read 60 s
+after kick cutoff). "Nose" and "IMU" are the peak bending deflection at the nose and the peak flex rate the gyros
+see; slosh is the peak amplitude of the sloshing mass, S1 LOX / S1 kerosene / S2 LOX / S2 kerosene.
+
+| Case | Stack | Filter | Max gimbal | Nose / IMU | Slosh peaks | Orbit |
+|---|---|---|---|---|---|---|
+| Rigid, stellar navigation | — | 9 Hz low-pass | 0.32° | — | — | 499.4 × 501.7 km, 97.391° |
+| **Flexible, stellar navigation** | EI 1.4·10⁸ | 9 Hz low-pass | 0.32° | 0.3 mm / 0.11°/s | 98 / 104 / 9 / 17 mm | 499.3 × 501.6 km, 97.391° |
+| No filter | nominal | none | 1.43° | **9.3 mm / 7.7°/s** | 91 / 135 / 104 / 66 mm | 499.2 × 502.1 km |
+| Low-pass, soft stack | EI −25 % (mode 1 at 5.5 Hz) | 9 Hz low-pass | 0.38° | 0.4 mm / 0.12°/s | 87 / 104 / 8 / 15 mm | 499.3 × 502.3 km |
+| Low-pass, stiff stack | EI +30 % (7.2 Hz) | 9 Hz low-pass | 0.37° | 0.2 mm / 0.07°/s | 88 / 104 / 8 / 15 mm | 499.4 × 502.3 km |
+| Mode-2 notch, soft stack | EI −25 % | notch tuned on the nominal model | 0.80° | **12.2 mm / 9.2°/s** | 78 / 98 / 24 / 14 mm | 499.8 × 502.8 km |
+| No slosh damping | nominal | 9 Hz low-pass | 0.37° | 0.3 mm / 0.11°/s | 91 / 109 / 11 / 21 mm | 499.4 × 502.3 km |
+| Baffled tanks (ζ 0.03) | nominal | 9 Hz low-pass | 0.37° | 0.3 mm / 0.11°/s | 74 / 81 / 4 / 9 mm | 499.4 × 502.3 km |
+
+Shorter runs (stage 1 only, to T+160 s), to place the filter corner:
+
+| Filter | Result |
+|---|---|
+| Low-pass 9 Hz or 4 Hz | Stable: nose 0.3 mm |
+| Low-pass 2 Hz, rigid vehicle | Stable: the rigid loop alone tolerates its 16° of lag |
+| Low-pass 2 Hz, bending only | Stable |
+| Low-pass 2 Hz, slosh only | **Slosh unstable**: the gimbal saturates at 6°, 19° attitude error, slosh "amplitudes" of metres |
+| Notches on modes 1 and 2 (lift-off tuning), nominal stack | Stable: nose 0.3 mm |
+| Notches on modes 1 and 2, soft stack | Unstable: nose 10 mm |
+
+![The bending instability](docs/struct_flex_instability.png)
+
+*The first 25 s without and with the filter (sampled every 4 ms). Without it, the flex rate at the gyros grows from
+T+3 s and settles into a limit cycle at about 6°/s within 10 s. With it, nothing is visible at this scale.*
+
+What the tables teach:
+- **Bending and slosh barely change the trajectory.** The orbit stays within 0.6 km in every case, and navigation
+  is unaffected: stellar navigation used 27 118 star fixes, rejected none, and ended with the same errors as on
+  the rigid vehicle (0.32 km and 0.46 m/s at orbit). Their importance is all in the control loop and the
+  structure.
+- **An unfiltered loop shakes the vehicle.** The second mode, at 19 Hz, entered a limit cycle within 10 s of
+  lift-off and stayed in it until about T+90 s, when the mode's rising frequency took it out of reach. Nothing in the trajectory shows it, so it would go unnoticed in
+  a rigid-body simulation and appear only in flight, which is why real programmes study it early.
+- **The low-pass is robust; the notches are not.** With the stack 25 % softer than predicted, the mode-2 notch alone
+  let the mode run (12 mm at the nose), and the mode 1 + mode 2 pair let it reach 10 mm. The 9 Hz low-pass held with
+  the stack softer or stiffer. Notches are the right tool once ground vibration tests have measured the
+  frequencies, and they keep more phase margin.
+- **The filter corner sits in a window.** Above it is bending (6 Hz and up). Below it, a 2 Hz corner put enough lag
+  on the 1–2 Hz slosh modes to destabilize them, though not the rigid vehicle. Where that window is narrow (long,
+  thin vehicles: low bending frequencies; big tanks: high slosh mass), designers add phase-stabilized notches,
+  baffles, or blend rate gyros at two stations, chosen so that a mode's slope cancels between them.
+- **Slosh is moderate here, and baffles help.** Peaks of 80–100 mm appear in the last seconds of stage 1 (T+150–153 s),
+  when the tanks are nearly empty, most of what is left sloshes, and the throttle changes. Baffles (ζ 0.03) cut them by about 20 % in stage
+  1 and by half in stage 2; with no damping at all, they grew only slightly.
+- **The linear slosh model has limits.** Above about a third of the tank radius, real slosh breaks into swirl and
+  wave breaking. The harness warns when a run goes there; the 2 Hz case went far beyond it, a sign of instability,
+  not a prediction of metre-high waves.
+
 ## 9. Things that went wrong along the way (and what they teach)
 
 - **The rocket exploded off the pad.** It reached 950 m and 120 kPa two seconds after release, which is impossible.
@@ -1875,6 +2059,19 @@ What the table teaches:
   - **Osculating orbits drift.** The first jet runs ended 9 km lower in perigee than step 6. They were read 300 s
     after cutoff instead of 60 s, and J2 swings the osculating perigee by several km within an orbit. Compare orbits
     at the same time, or use mean elements.
+- **Step 8 (bending and slosh)**
+  - **A coupling that ran away.** The first full flight with slosh lost the orbit: stage 2's slosh grew to
+    kilometres near cutoff. Each sloshing mass's force had been computed from the vehicle's acceleration of the
+    step before. That is harmless while the sloshing mass is small next to the stage. Near cutoff, though, 50 of the
+    last 60 kg of LOX slosh, and the one-step lag became an unstable numerical feedback. Solving the sloshing
+    masses and the vehicle's response together, as one small linear system per step, fixed it. Lesson: an explicit
+    coupling between two bodies is only safe while one is much heavier than the other.
+  - **The filter that destabilized something else.** The first bending filter was a 2 Hz low-pass. It killed the
+    bending, and the vehicle tumbled anyway: its lag at 1–2 Hz destabilized slosh. Lesson: a filter added for one
+    mode moves the phase of every other mode near it, and each must be checked again.
+  - **A frequency that wasn't there.** The flex-rate column showed 38–41 Hz, above the second mode's 19–20 Hz. The
+    column is the magnitude of the pitch and yaw rates, and |sin| oscillates at twice the frequency of sin. Check
+    what a logged signal is before reading its spectrum.
 
 ---
 
@@ -1890,7 +2087,7 @@ What the table teaches:
 | Transients | Done (step 4): blend gives < 1° at stage-2 start | Predict the state at stage-1 burnout for the blend (removes the ±6° swing) |
 | Sensors | Dynamic pressure, mass, thrust and propellant are truth | q from navigation + atmosphere model; mass from thrust and acceleration; gauge errors |
 | Environment | No wind, no gusts | Wind profiles, gust response, α·q margins |
-| Structure | Rigid vehicle, no propellant slosh; how it is built is described (4.6–4.11) but not modelled | Bending modes and slosh: the classic TVC design problems; a loads check (line loads against buckling allowables along the flight) |
+| Structure | Built as described in 4.6–4.11; bending (first two modes, one uniform stiffness) and slosh (one linear mode per tank) modelled in 4.12, with a bending filter in the flight software | A loads check (line loads against buckling allowables along the flight); stiffness varying along the stack (joints, skirts); torsion and the longitudinal (pogo) mode; the second slosh mode and nonlinear slosh; a stability-margin (Nichols) analysis to go with the flights |
 | Targeting | Osculating circularization (≈5 km mean offset) | Mean-element targeting |
 | Dropped stages | Disappear at separation | Fly them on (debris, recontact checks) |
 | Vehicle data | Approximate public figures | Better aero tables, engine data |

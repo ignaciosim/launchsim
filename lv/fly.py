@@ -23,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 import jsbsim  # noqa: E402
+from flex import Structure, S_IMU, TANKS, R_TANK  # noqa: E402
 from fsw import FlightSoftware, MODES, M, EVENTS, EV_N, JET_NAMES  # noqa: E402
 
 FT, LBF, SLUG, SLUGFT2, PSF = 0.3048, 4.4482216, 14.5939, 1.35582, 47.880259
@@ -293,13 +294,23 @@ class Devices:
 			lst[k].faults.append((kind, t, val))
 		self.dth, self.dv, self.prev = np.zeros(3), np.zeros(3), None
 		self.hist = []                                               # (t, C_bi, w, r, fairing_off) per frame
+		self.flex_prev = None
 
-	def plant_step(self, r, v, C, w):
-		"""after each plant step: the true body increments (trapezoid on the rates, gravity at mid-step)"""
+	def plant_step(self, r, v, C, w, struct=None):
+		"""after each plant step: the true body increments (trapezoid on the rates, gravity at mid-step), plus the
+		structure's flex at the IMU station (rotation and lateral velocity increments) when bending is modelled"""
 		if self.prev is not None:
 			r0, v0, C0, w0 = self.prev
 			self.dth += 0.5 * (w0 + w) * DT
 			self.dv += 0.5 * (C0 + C).T @ ((v - v0) - grav(0.5 * (r0 + r)) * DT)
+		if struct is not None and struct.bend_on and struct.phi is not None:
+			ang = struct.angle()
+			ph, _ = struct.phi_at(S_IMU)
+			vel = np.array([0.0, ph @ struct.qd[1], ph @ struct.qd[0]])
+			if self.flex_prev is not None:
+				self.dth += ang - self.flex_prev[0]
+				self.dv += vel - self.flex_prev[1]
+			self.flex_prev = (ang, vel)
 		self.prev = (r, v, C, w)
 
 	def frame(self, s, t, dt, C, w, r, fairing_off):
@@ -376,6 +387,32 @@ class Plant:
 		self.gim = np.zeros((2, 2))      # actuator positions [rad]
 		self.sep2 = False
 		self.fairing_off = False
+		self.struct = None
+
+	def struct_step(self, dt):
+		"""advance slosh and bending (lv/flex.py) and apply the slosh forces to the rigid body"""
+		st = self.struct
+		if st is None:
+			return
+		f = self.f
+		stage = 1 if f["inertia/pointmass-weight-lbs[3]"] > 0 else (2 if not self.sep2 else 3)
+		m = f["inertia/mass-slugs"] * SLUG
+		fb = np.array([f["forces/fb%s-total-lbs" % a] * LBF / m for a in "xyz"])
+		wdot = np.array([f["accelerations/%sdot-rad_sec2" % a] for a in "pqr"])
+		w = np.array([f["velocities/%s-rad_sec" % a] for a in "pqr"])
+		lat = {}
+		for i, s_g in ((0, 18.0), (1, 5.8)):
+			T = f["propulsion/engine[%d]/thrust-lbs" % i] * LBF
+			if T > 1.0:
+				pa, ya = f["propulsion/engine[%d]/pitch-angle-rad" % i], f["propulsion/engine[%d]/yaw-angle-rad" % i]
+				lat[s_g] = (T * math.sin(ya), -T * math.sin(pa))
+		I = [f["inertia/i%s-slugs_ft2" % a] * SLUGFT2 for a in ("xx", "yy", "zz")]
+		st.step(f, f["simulation/sim-time-sec"], dt, stage, f["inertia/cg-x-in"] * 0.0254, fb, wdot, w, lat, m, I)
+		for k in TANKS:
+			for j, ax in enumerate("yz"):
+				f["external_reactions/slosh_%s_%s/magnitude" % (k, ax)] = st.F_slosh[k][j] / LBF
+				if st.sm[k] > 0:
+					f["external_reactions/slosh_%s_%s/location-x-in" % (k, ax)] = st.ss[k] / 0.0254
 
 	def truth(self):
 		"""inertial position, velocity, attitude (body -> inertial) and inertial body rates"""
@@ -398,8 +435,10 @@ class Plant:
 		s.v[:] = [f["velocities/eci-%s-fps" % a] * FT for a in "xyz"]
 		s.Cbi[:] = Cbi.ravel().tolist()
 		s.w[:] = [f["velocities/%s-rad_sec" % a] for a in "pqr"]
+		fl_rate, fl_acc = self.struct.sensor() if self.struct else (np.zeros(3), np.zeros(3))
+		s.w[:] = (np.array(s.w[:]) + fl_rate).tolist()
 		s.vab[:] = [f["velocities/%s-aero-fps" % a] * FT for a in "uvw"]
-		s.fb[:] = [f["forces/fb%s-total-lbs" % a] * LBF / m for a in "xyz"]
+		s.fb[:] = (np.array([f["forces/fb%s-total-lbs" % a] * LBF / m for a in "xyz"]) + fl_acc).tolist()
 		s.qbar = f["aero/qbar-psf"] * PSF
 		s.alt = f["position/h-sl-ft"] * FT
 		s.mass = m
@@ -421,7 +460,8 @@ class Plant:
 				cmd = max(-gimbal_max, min(gimbal_max, c.gimbal[i][j]))
 				rate = max(-GIMBAL["rate"], min(GIMBAL["rate"], (cmd - self.gim[i, j]) / GIMBAL["tau"]))
 				self.gim[i, j] = max(-gimbal_max, min(gimbal_max, self.gim[i, j] + rate * dt))
-				f["propulsion/engine[%d]/%s-angle-rad" % (i, ax)] = self.gim[i, j]
+				tilt = self.struct.engine_tilt(i)[j] if self.struct else 0.0      # the mount bends with the stage
+				f["propulsion/engine[%d]/%s-angle-rad" % (i, ax)] = self.gim[i, j] + tilt
 		for k, ax in enumerate(("roll", "pitch", "yaw")):
 			f["external_reactions/rcs_%s/magnitude-lbsft" % ax] = c.rcs[k] / (LBF * FT)
 		if c.release:
@@ -442,7 +482,17 @@ class Plant:
 COLS = ["t_s", "mode", "alt_km", "downrange_km", "v_inertial_mps", "v_air_mps", "mach", "qbar_kpa", "alpha_deg", "beta_deg",
         "theta_deg", "att_err_deg", "gimbal_pitch_deg", "gimbal_yaw_deg", "rcs_roll_nm", "rcs_pitch_nm", "rcs_yaw_nm", "roll_rate_dps", "mass_kg",
         "thrust_kn", "accel_g", "tgo_s", "vn_mps", "perigee_km", "apogee_km", "incl_deg", "r_alt_km", "sma_alt_km", "throttle", "blend", "peg_limited",
-        "nav_pos_err_m", "nav_vel_err_mps", "nav_att_err_deg", "nav_sig_pos_m", "nav_sig_vel_mps", "nav_sig_att_deg", "st_status", "nav_fixes", "imu_ok", "st_ok", "imu_used", "jets_on", "jet_ok", "jet_latch"]
+        "nav_pos_err_m", "nav_vel_err_mps", "nav_att_err_deg", "nav_sig_pos_m", "nav_sig_vel_mps", "nav_sig_att_deg", "st_status", "nav_fixes", "imu_ok", "st_ok", "imu_used", "jets_on", "jet_ok", "jet_latch",
+        "bend_f1_hz", "bend_nose_mm", "flex_rate_dps", "slosh_o1_mm", "slosh_f1_mm", "slosh_o2_mm", "slosh_f2_mm"]
+
+
+def struct_cols(st):
+	if st is None:
+		return [0.0] * 7
+	fr, _ = st.sensor()
+	f1 = st.w[0] / (2 * math.pi) if st.bend_on and len(st.w) and st.phi is not None else 0.0
+	return [f1, st.nose_deflection() * 1e3, math.degrees(math.hypot(fr[1], fr[2]))] + \
+	       [float(np.hypot(*st.sx[k])) * 1e3 for k in ("o1", "f1", "o2", "f2")]
 
 
 def main():
@@ -453,6 +503,11 @@ def main():
 	ap.add_argument("--incl", type=float, default=97.4, help="target inclination [deg]")
 	ap.add_argument("--tmax", type=float, default=12000.0)
 	ap.add_argument("--rec", type=float, default=0.5, help="CSV record interval [s]")
+	ap.add_argument("--struct", choices=("rigid", "slosh", "bending", "both"), default="rigid",
+	                help="structural dynamics added to the rigid vehicle (lv/flex.py, README 4.12)")
+	ap.add_argument("--EI", type=float, default=1.4e8, help="bending stiffness of the stack [N m2]")
+	ap.add_argument("--bend-zeta", type=float, default=0.01, help="structural damping of the bending modes")
+	ap.add_argument("--slosh-zeta", type=float, default=0.005, help="slosh damping (bare wall ~0.005, baffles 0.02-0.05)")
 	ap.add_argument("--coast", type=float, default=60.0, help="keep flying this long after cutoff [s] (5700: one orbit at 500 km)")
 	ap.add_argument("--set", nargs="*", default=[], help="flight software parameters, name=value")
 	ap.add_argument("--nav", choices=("truth", "inertial", "stellar"), default="truth",
@@ -476,12 +531,15 @@ def main():
 		over.update({"nav_mode": 1 if a.nav == "inertial" else 2, "jd0": jd_of(a.utc),
 		             "nav_sig_tilt0": e["tilt"], "nav_sig_az0": e["az"], "nav_sig_bg0": e["bg"], "nav_sig_ba0": e["ba"],
 		             "nav_arw": e["arw"], "nav_vrw": e["vrw"], "n_imu": a.imus, "n_st": a.trackers})
-	ints = ("nav_mode", "nav_nutation", "southward", "st_rej_max", "nav_coast", "n_imu", "n_st", "fd_persist", "fd_stuck_n", "rcs_ideal", "fd_jet", "fd_jet_win", "fd_jet_persist")
+	ints = ("nav_mode", "nav_nutation", "southward", "st_rej_max", "nav_coast", "n_imu", "n_st", "fd_persist", "fd_stuck_n", "rcs_ideal", "fd_jet", "fd_jet_win", "fd_jet_persist", "bend_filt")
 	fsw = FlightSoftware(**{k: (int(v) if k in ints else v) for k, v in over.items()})
 	if a.nav != "truth" and "fd" in IMU[a.imu]:                     # FDIR thresholds for this IMU grade
 		fd = IMU[a.imu]["fd"]
 		fsw.p.fd_thr_g[:], fsw.p.fd_thr_a[:] = fd["g"], fd["a"]
 	plant = Plant()
+	if a.struct != "rigid":
+		plant.struct = Structure(bending=a.struct in ("bending", "both"), slosh=a.struct in ("slosh", "both"),
+		                         EI=a.EI, zeta_s=a.slosh_zeta, zeta_b=a.bend_zeta)
 	plant.sense(fsw.s)
 	faults = [parse_fault(x) for x in a.fault]
 	jets = Jets(fsw.p, np.random.default_rng(a.seed + 1000), [x for x in faults if x[0].startswith("jet")])
@@ -531,11 +589,19 @@ def main():
 					transfer = elements(np.array(fsw.s.r), np.array(fsw.s.v))
 				if dev and c.mode in (M["STAGING"], M["SEP2"], M["CIRC"], M["ORBIT"]):
 					nav_at[MODES[c.mode]] = nav_errors(c, plant)
+		plant.struct_step(DT)
 		plant.act(c, fsw.p.gimbal_max, DT, step % CTRL_EVERY, jets)
 		f.run()
 		step += 1
 		if dev:
-			dev.plant_step(*plant.truth())
+			dev.plant_step(*plant.truth(), struct=plant.struct)
+		if plant.struct:
+			st_ = plant.struct
+			fr_, _ = st_.sensor()
+			stats["nose"] = max(stats.get("nose", 0.0), st_.nose_deflection())
+			stats["flexrate"] = max(stats.get("flexrate", 0.0), abs(fr_[1]), abs(fr_[2]))
+			for k_ in TANKS:
+				stats["sl_" + k_] = max(stats.get("sl_" + k_, 0.0), float(np.hypot(*st_.sx[k_])))
 		t = f["simulation/sim-time-sec"]
 		alt = f["position/h-sl-ft"] * FT
 		qbar = f["aero/qbar-psf"] * PSF
@@ -577,7 +643,8 @@ def main():
 			             c.throttle[1] if c.mode >= M["PEG"] else c.throttle[0], c.blend, c.peg_limited]
 			            + (list(nav_errors(c, plant)) + [c.nav_sig[0], c.nav_sig[1], math.degrees(c.nav_sig[2]), (fsw.s.st_status[0] if fsw.s.st_new[0] else -1), c.nav_fixes, c.imu_ok, c.st_ok, c.imu_used]
 			               if dev else [float("nan")] * 6 + [-1, 0, 0, 0, 0])
-			            + [sum(1 for x in c.jet_on if x > 0), c.jet_ok, c.jet_latch])
+			            + [sum(1 for x in c.jet_on if x > 0), c.jet_ok, c.jet_latch]
+			            + struct_cols(plant.struct))
 			next_rec += a.rec
 		if t >= a.tmax or (t_cut is not None and t >= t_cut + a.coast):
 			break
@@ -614,6 +681,19 @@ def main():
 		for k in ("STAGING", "SEP2", "CIRC", "ORBIT"):
 			if k in nav_at:
 				print("  nav error at %-8s position %8.1f m, velocity %6.2f m/s, attitude %7.4f deg" % ((k,) + nav_at[k]))
+	if plant.struct:
+		st_ = plant.struct
+		t_stg = next((t_ for t_, n_ in events if n_ == "STAGING"), 1e9)
+		if st_.bend_on and st_.log_f:
+			lf = np.array([x[:2] for x in st_.log_f])
+			print("bending: first mode %.1f Hz at lift-off, %.1f Hz at stage-1 burnout; peak nose deflection %.1f mm, peak flex rate at the IMU %.3f deg/s" % (
+				lf[0, 1], max([x[1] for x in st_.log_f if x[0] < t_stg] or [lf[-1, 1]]), stats.get("nose", 0) * 1e3, math.degrees(stats.get("flexrate", 0))))
+		if st_.slosh_on:
+			print("slosh: peak amplitude S1 LOX %.0f mm, S1 kerosene %.0f mm, S2 LOX %.0f mm, S2 kerosene %.0f mm (damping %.3f)" % tuple(
+				[stats.get("sl_" + k, 0) * 1e3 for k in ("o1", "f1", "o2", "f2")] + [st_.zeta_s]))
+			if max(stats.get("sl_" + k, 0) for k in ("o1", "f1", "o2", "f2")) > 0.3 * R_TANK:
+				print("  WARNING: slosh beyond 30 % of the tank radius: outside the linear model's range (real slosh would break"
+				      " into swirl and wave breaking); treat as a sign of instability, not as a prediction")
 	if not fsw.p.rcs_ideal:
 		g0 = 9.80665
 		print("reaction jets: set A (stage 2) %.0f N s in %d pulses = %.3f kg of cold gas; set B (kick stage) %.0f N s in %d pulses = %.3f kg of hydrazine" % (

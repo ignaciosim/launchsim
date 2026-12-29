@@ -221,6 +221,40 @@
       <location unit="M"> <x> 3.10 </x> <y> 0.00 </y> <z> 0.60 </z> </location>
       <direction> <x> 0 </x> <y> -1 </y> <z> 0 </z> </direction>
     </force>
+    <!-- propellant slosh (step 8): the force each tank's sloshing mass adds to the rigid body, per lateral body axis.
+         The harness (lv/flex.py) sets magnitude and station every step. -->
+    <force name="slosh_o1_y" frame="BODY">
+      <location unit="M"> <x> 10.0 </x> <y> 0 </y> <z> 0 </z> </location>
+      <direction> <x> 0 </x> <y> 1 </y> <z> 0 </z> </direction>
+    </force>
+    <force name="slosh_o1_z" frame="BODY">
+      <location unit="M"> <x> 10.0 </x> <y> 0 </y> <z> 0 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> 1 </z> </direction>
+    </force>
+    <force name="slosh_f1_y" frame="BODY">
+      <location unit="M"> <x> 10.0 </x> <y> 0 </y> <z> 0 </z> </location>
+      <direction> <x> 0 </x> <y> 1 </y> <z> 0 </z> </direction>
+    </force>
+    <force name="slosh_f1_z" frame="BODY">
+      <location unit="M"> <x> 10.0 </x> <y> 0 </y> <z> 0 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> 1 </z> </direction>
+    </force>
+    <force name="slosh_o2_y" frame="BODY">
+      <location unit="M"> <x> 10.0 </x> <y> 0 </y> <z> 0 </z> </location>
+      <direction> <x> 0 </x> <y> 1 </y> <z> 0 </z> </direction>
+    </force>
+    <force name="slosh_o2_z" frame="BODY">
+      <location unit="M"> <x> 10.0 </x> <y> 0 </y> <z> 0 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> 1 </z> </direction>
+    </force>
+    <force name="slosh_f2_y" frame="BODY">
+      <location unit="M"> <x> 10.0 </x> <y> 0 </y> <z> 0 </z> </location>
+      <direction> <x> 0 </x> <y> 1 </y> <z> 0 </z> </direction>
+    </force>
+    <force name="slosh_f2_z" frame="BODY">
+      <location unit="M"> <x> 10.0 </x> <y> 0 </y> <z> 0 </z> </location>
+      <direction> <x> 0 </x> <y> 0 </y> <z> 1 </z> </direction>
+    </force>
   </external_reactions>
 
   <aerodynamics>
