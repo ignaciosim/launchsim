@@ -30,6 +30,7 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 11 | Spaceplane approach and landing: C99 flight software (`fsw/sp_alg.c`) from a 22° outer glideslope at 3 km through pre-flare, flare, derotation and rollout; attitude-command flare from an on-board lift model, wind-adapted glideslope, partial decrab, speed-limited nose-wheel steering (chapter 14) | Eleven cases (headwind, tailwind, crosswind to 8 m/s, ±300 m height, 300 m lateral, ±12 m/s): touchdown 160–180 m past the threshold, sink 0.9–1.3 m/s, pitch 13–15° (tail strike 18.6°), ≥ 1.1 km of runway left |
 | 12 | Spaceplane TAEM: from Mach 2.5, 29 km, ~100 km out to the outer glideslope; heading-alignment circle with energy-based side choice, S-turns, maximum-L/D glide, reference profile as ground-computed I-loads, α command from Mach-dependent on-board tables, speedbrake as supersonic pitch trim, yaw-priority allocation, wind-corrected range to go (chapter 15) | Thirteen cases (±35/25 km of range, other bearings, 15 m/s winds, ±2 km, Mach 2.2–2.8) all reach the glideslope within 40 m of the centreline and 101 m of its height at 106–113 m/s, then land (sink 0.8–1.3 m/s) |
 | 13 | Spaceplane hypersonic entry: from the deorbit burn's entry interface (120 km, 7.9 km/s inertial, ~12,000 km out) to Mach 2.5; C99 flight software (`fsw/sp_ent.c`) with Shuttle-style drag-tracking guidance (heating, load and dynamic-pressure limits in the reference, range factor, range-solved transition, bank reversals), bank/α/sideslip control with jets handing over to the surfaces by dynamic pressure; the ground plans the entry interface with the flight software's own predictor; then TAEM and the landing in the same run (chapter 16) | Twenty cases (approach directions, burns 105–130 m/s, ±200 km, ±1° heading, ±15 % density, ±10 % forces, pitching-moment errors) all reach the TAEM interface 5–9 km past the nominal point at Mach 2.5 and then land; nose 109–158 W/cm², under 1.6 g; 0.16 kg of jet propellant nominally, 0.75 kg with a pitching-moment error |
+| 14 | The whole return from orbit: the ground plans the deorbit from the launch's final orbit (passes, ignition time solved with the flight software's own range prediction); the flight software slews to the burn attitude, fires the orbital engine until the accelerometers have measured the Δv, updates its mass, slews to the entry attitude; then entry, TAEM and landing in the same 6-DOF run (chapter 17) | Eleven returns (the first five passes, 1 to 23 h after the launch, heading errors −16° to +9°; orbit errors of 2 km and 0.5 m/s; ±15 % density) all land; the entry interface within −46 to +81 km of the plan; 74 minutes from the burn to the stop; jets 0.17 kg, orbital engine 7.1 kg |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
@@ -91,6 +92,10 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [Attitude control at hypersonic speed (16.6)](#166-attitude-control-at-hypersonic-speed)
     - [Lessons from getting it to fly (16.7)](#167-lessons-from-getting-it-to-fly)
     - [Results (16.8)](#168-results)
+17. [The whole return: from orbit to the runway (step 14)](#17-the-whole-return-from-orbit-to-the-runway-step-14)
+    - [The ground segment: deorbit planning (17.2)](#172-the-ground-segment-deorbit-planning)
+    - [The flight software: deorbit modes (17.3)](#173-the-flight-software-deorbit-modes)
+    - [Results (17.4)](#174-results)
 
 ---
 
@@ -185,9 +190,11 @@ and it stops with an error if the library's data structures no longer match the 
 | `lv/land_campaign.py` | The eleven landing cases, the summary table and the chapter-14 figures |
 | `lv/taem.py` | Step-12 harness: the TAEM reference profile (I-loads) from the trimmed vehicle model, and a flight from Mach 2.5 to the stop |
 | `lv/taem_campaign.py` | The thirteen TAEM cases, the summary table and the chapter-15 figures |
-| `fsw/sp_ent.h`, `fsw/sp_ent.c` | The spaceplane's entry flight software (C99, step 13): drag-tracking guidance with the on-board range predictor, transition, bank reversals; bank/α/sideslip control, jets-to-surfaces blending, jet selection and pulse modulation. Built into `libsp_alg.so` with TAEM and landing |
+| `fsw/sp_ent.h`, `fsw/sp_ent.c` | The spaceplane's deorbit and entry flight software (C99, steps 13–14): eigenaxis slews, the accelerometer-terminated deorbit burn and the mass update; drag-tracking guidance with the on-board range predictor, transition, bank reversals; bank/α/sideslip control, jets-to-surfaces blending, jet selection and pulse modulation. Built into `libsp_alg.so` with TAEM and landing |
 | `lv/sp_entry.py` | Step-13 harness: entry interface from the deorbit burn, the ground's entry-interface planning, JSBSim with the twelve jets as forces, the hand-over to TAEM and landing in the same run |
 | `lv/sp_entry_campaign.py` | The twenty entry cases, the summary table and the chapter-16 figures |
+| `lv/sp_mission.py` | Step-14 harness: the ground segment (orbit from the launch, pass search, ignition-time solution, uplink) and the 6-DOF return from 15 minutes before the burn to the stop; `--launch` flies the launch first |
+| `lv/sp_mission_campaign.py` | The eleven returns, the summary table and the chapter-17 figures |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
 | `docs/` | Images used by this README; `sketches.py` draws the 3D sketches (and, with `--latch CSV`, the isolation-search chart); `structure.py` draws the structure and system figures of 4.6–4.10 and the bending and slosh figures of 4.12; `entry_sketches.py` draws chapter 12's |
 | `results/` | Outputs (gitignored) |
@@ -3785,10 +3792,12 @@ modulated α a few degrees around its schedule to track drag faster. That is not
 
 | # | Mode | What the software does | Leaves when |
 |---|---|---|---|
-| 0 | PRE | Wings level at the α profile, on jets; waits for the air | Drag > 0.5 m/s² and the sink rate has been stopped (ḣ > −20 m/s) |
-| 1 | GLIDE | Drag tracking against the reference profile, range factor once per second, bank reversals | V < 1500 m/s |
-| 2 | TRANS | Drag tracking against the transition profile, solved each cycle from the range to go | V < 760 m/s (Mach 2.5) |
-| 3 | DONE | Jets off; hands over to TAEM (`sp_alg`) | |
+| 2 | PRE | Wings level at the α profile, on jets; waits for the air | Drag > 0.5 m/s² and the sink rate has been stopped (ḣ > −20 m/s) |
+| 3 | GLIDE | Drag tracking against the reference profile, range factor once per second, bank reversals | V < 1500 m/s |
+| 4 | TRANS | Drag tracking against the transition profile, solved each cycle from the range to go | V < 760 m/s (Mach 2.5) |
+| 5 | DONE | Jets off; hands over to TAEM (`sp_alg`) | |
+
+Modes 0 and 1 (ORBIT, BURN) fly the deorbit when a burn is uplinked (17.3); from the entry interface the software starts in PRE.
 
 **Pre-entry.** At 120 km the drag is a few thousandths of a metre per second squared. Tracking a drag profile would be
 meaningless, and banking would only waste lift that is needed to stop the fall. So the vehicle holds wings level at
@@ -4015,3 +4024,194 @@ harness can set them.
   burn, the coast, this entry, TAEM and the landing, in one run.
 - **The predictor's 6 km bias** is left for TAEM to absorb (16.8).
 - **The landing in denser air** is hard (16.8); the flare should use air data.
+
+---
+
+## 17. The whole return: from orbit to the runway (step 14)
+
+Chapters 14 to 16 built the return backwards from the runway: landing, then TAEM, then entry. Each started from a
+state handed to it. This chapter joins them to the orbit the launch left (chapter 13), and adds the missing pieces
+at the front: the ground's deorbit planning, and the flight software that turns the vehicle round and fires the
+engine. One run of `lv/sp_mission.py` now flies, in 6-DOF and with one flight-software library:
+
+1. the last 15 minutes in orbit, including a slew to the burn attitude;
+2. the deorbit burn;
+3. the half-hour coast to the entry interface, including a slew to the entry attitude;
+4. the entry (chapter 16);
+5. TAEM (chapter 15);
+6. the approach, landing and rollout (chapter 14), to a stop.
+
+### 17.1 The mission, end to end
+
+![The whole return](docs/mission_overview.png)
+
+*Top: the ground tracks of the first five passes used by the campaign, from 15 minutes before the burn to the runway.
+The red segments are the burns, and the dots are the entry interfaces. Middle left: the nominal return's altitude and
+speed against time. Middle right: the two slews and the burn. Bottom: for every case, the heading error at the entry
+interface, how far the actual entry interface fell from the planned one, the range left at the TAEM interface, and
+the touchdown sink rate.*
+
+![The return in 3D](docs/mission_3d.png)
+
+*The nominal return over the globe, with altitude exaggerated four times: the end of the orbit, the burn, the coast
+down to 120 km, and the entry to the runway.*
+
+The nominal return, on the first usable pass (the burn 57 minutes after the end of the launch):
+
+| Event | Time from the burn | Altitude | Earth-relative speed | What happens |
+|---|---|---|---|---|
+| 6-DOF simulation starts | −15:00 | 412 km | 7319 m/s | Nose forward, belly down (as the launch left it); the slew to the burn attitude takes 2 minutes |
+| Deorbit burn | 0:00 – 2:29 | 405 km | | 115.0 m/s measured; attitude held within 1.5° |
+| Coast | 2:29 | 404 km | 7215 m/s | Slew to the entry attitude (about 150°, 2 minutes); then 28 minutes of coast, jets holding attitude |
+| Entry interface | 30:55 | 120 km | 7561 m/s | 4 s and about 26 km from the plan; heading error −6.4° |
+| Glide starts | 35:12 | 77 km | 7496 m/s | Pre-entry over (the first pull-up, peak nose heating 130 W/cm²); drag tracking |
+| Transition | 64:24 | 38 km | 1498 m/s | |
+| TAEM interface | 66:15 | 29 km | 756 m/s, Mach 2.5 | 7.5 km past the nominal point, heading error −11° |
+| Outer glideslope | 72:01 | 3.5 km | 128 m/s | 43 m off the centreline, 29 m above the glideslope |
+| Touchdown | about 73:31 | 0 | 70 m/s | 164 m past the threshold, 1.15 m/s sink |
+| Stop | 73:57 | | | 1034 m past the threshold |
+
+Jet impulse: 7 N·s for the slew and the burn, 16 N·s for the coast, 349 N·s for the entry. That is 0.17 kg of
+hydrazine at a specific impulse of 220 s, from the 4 kg on board. The orbital engine used 7.1 kg, leaving 8.9 kg.
+
+### 17.2 The ground segment: deorbit planning
+
+The flight software does not decide when to come home: the ground does, and uplinks a handful of numbers. Here the
+ground is the first half of `lv/sp_mission.py`:
+
+1. **The orbit.** The launch (`lv/fly.py --alt 400 --incl 45`) writes the state at its end: inertial position and
+   velocity, the Earth's rotation angle, and the orbital-engine propellant left (16.0 kg of 28.5 after
+   circularising). The ground propagates it with J2 gravity.
+2. **The passes.** Every pass that comes within 1,500 km of the runway in the next two days. Passes come in groups:
+   here the ignition times of the first five usable ones fall 1.0, 4.5, 6.1, 7.7 and then 22.7 hours after the end
+   of the launch, as the Earth turns under the 45° orbit (top of the figure).
+3. **The ignition time, for each pass.** The burn is fixed at 115 m/s, the middle of the corridor (16.2). Its time
+   sets where the entry interface falls along the track: one second later moves it about 7 km. The ground solves for
+   the ignition time that puts the flight software's own range to go at the entry interface equal to what the vehicle
+   can fly from there. That target comes from `sp_entry.plan_range`, for the pass's arrival direction and heading
+   error (16.2). A secant on the ignition time converges in 3–5 steps, each a propagation through the burn and the
+   coast.
+4. **The choice.** The first pass whose heading error at the entry interface is within 10°. The heading error measures
+   the crossrange: how far the target lies off the plane the vehicle arrives in. Chapter 16's campaign only tried ±1°.
+   This campaign flies passes up to −16°.
+5. **The uplink.** The ignition time, the Δv, and the vehicle's mass (`t_ig`, `dv_burn`, `mass`).
+
+The burn is modelled in the planner the way the flight software executes it: thrust held against the inertial
+velocity, ended when the measured velocity change reaches 115 m/s. A plan that assumed an impulsive or fixed-direction
+burn would not match the flight by tens of kilometres.
+
+**Orbit determination.** A real ground knows the orbit from tracking (radar, or the vehicle's own GNSS, which this
+vehicle does not have, 13.6), to some hundreds of metres. Here the 6-DOF simulation starts 15 minutes before the burn
+from the ground's propagated state: the ground's knowledge is perfect at that moment. From there JSBSim's own gravity
+model flies the orbit, which is not the ground's J2 model, so the actual entry interface differs from the planned one
+by 5–80 km (17.4). Two campaign cases offset the true orbit from the ground's by 2 km or 0.5 m/s along the track.
+
+**What is not simulated in 6-DOF** is the coast from the end of the launch to the chosen pass (1 to 23 hours here).
+The vehicle does nothing in it but hold attitude, and a day at 120 Hz would take about an hour to compute. It is
+propagated.
+
+### 17.3 The flight software: deorbit modes
+
+`fsw/sp_ent.c` gained two modes ahead of entry. They are active only when a burn has been uplinked (`dv_burn > 0`).
+Without one, the software starts at the entry interface as in chapter 16.
+
+| # | Mode | What the software does | Leaves when |
+|---|---|---|---|
+| 0 | ORBIT | Slews on the jets to the burn attitude and holds it: nose against the inertial velocity (the engine thrusts along +x), belly down | Time of ignition |
+| 1 | BURN | Engine on; attitude held; integrates the accelerometers along the thrust axis | Measured Δv reaches the uplinked value |
+| 2 | PRE | Slews to the entry attitude (α from the profile, wings level about the Earth-relative velocity), then as in 16.5 | Drag > 0.5 m/s², sink stopped, **and below 100 km** |
+| 3–5 | GLIDE, TRANS, DONE | As in 16.5 | |
+
+**The slew controller.** Both slews are large: a 180° turn to fly backwards for the burn, then about 150° back to the
+entry attitude. Rotating the Euler angles one at a time would wander. The software computes the single rotation that
+takes the present attitude to the target attitude: the eigenaxis, from the quaternion of the error rotation. It
+commands a body rate about that axis, proportional to the angle left (0.2 /s) and limited to 2°/s. The rate loop and
+the jets of 16.6 do the rest. Near 180° the usual quaternion extraction loses precision, so the axis is taken from the
+largest diagonal term of the rotation matrix. This is the standard spacecraft slew, the same eigenaxis rotation a
+satellite's attitude control uses. The slews and the coast cost 20–25 N·s of jet impulse; the entry costs 350.
+
+**The burn ends on the accelerometers, not on a clock.** The software integrates the measured specific force along
++x and stops at 115 m/s. A weaker engine burns longer, a stronger one shorter, and the velocity change is right
+either way. Accelerometer errors would go straight into it: a 100 ppm scale-factor error is 1 cm/s, nothing; a
+1 mg bias over 150 s is 1.5 m/s, half of the "burn 3 m/s under" case of 16.8. This is where the IMU's quality enters the
+return, before any navigation (16.11).
+
+**The mass estimate.** After the burn, the software updates its mass with the rocket equation, from the measured Δv
+and the engine's specific impulse: 197.5 kg × e<sup>−115/(320·g₀)</sup> = 190.4 kg. That matches the plant to 0.1 kg.
+The mass matters downstream: it sets the drag the profile asks for at each wall (16.4), and the dynamic pressure
+estimated from the measured drag (16.6).
+
+**A trap found on the way.** The first end-to-end flight went straight from the burn to the drag-tracking glide, at
+404 km. In the cycle in which the burn ended, the accelerometers still saw the engine's thrust, 0.79 m/s² against
+the velocity, which is exactly what drag looks like. Pre-entry's exit test (drag > 0.5 m/s², sink stopped) passed,
+and the first pull-up was flown at 80° of bank instead of wings level, with the nose peaking at 143 W/cm² instead of
+130. The test now also requires the vehicle to be below 100 km, where drag can be drag. This kind of bug never
+shows when phases are tested one at a time from hand-crafted starting states. It is the argument for end-to-end
+simulation.
+
+### 17.4 Results
+
+`lv/sp_mission_campaign.py` flies eleven returns, each from 15 minutes before the burn to a stop on the runway:
+
+| Case | Ignition after the launch | Heading error at the entry interface | Entry interface: actual − planned range | Peak heating | Peak load | Jets: orbit, coast, entry | At the TAEM interface: range left, heading error | Touchdown sink | Stop |
+|---|---|---|---|---|---|---|---|---|---|
+| **Nominal (pass 0)** | 0.96 h | −6.4° | +26 km | 130 W/cm² | 1.55 g | 7, 16, 349 N·s | −7.5 km, −11° | 1.15 m/s | 1034 m |
+| Pass 1 | 4.51 h | −16.3° | +27 km | 124 | 1.43 | 7, 16, 349 | −4.0, +16° | 1.15 | 1034 |
+| Pass 2 | 6.14 h | −9.9° | −4 km | 119 | 1.50 | 6, 11, 356 | −6.0, −21° | 1.16 | 1034 |
+| Pass 3 | 7.74 h | +2.1° | +10 km | 117 | 1.35 | 6, 11, 367 | −8.3, −2° | 1.15 | 1034 |
+| Pass 4 | 22.72 h | +9.1° | +79 km | 127 | 1.30 | 7, 16, 363 | −8.7, +4° | 1.15 | 1034 |
+| Orbit 2 km ahead of the ground's | 0.96 h | −6.4° | +18 km | 132 | 1.52 | 7, 15, 349 | −7.0, −12° | 1.07 | 1034 |
+| Orbit 2 km behind | | | +20 km | 128 | 1.53 | 7, 16, 355 | −7.0, −11° | 0.86 | 1034 |
+| Orbit 0.5 m/s fast | | | −46 km | 129 | 1.56 | 7, 15, 345 | −6.9, −14° | 0.82 | 1034 |
+| Orbit 0.5 m/s slow | | | +81 km | 131 | 1.50 | 7, 16, 355 | −7.6, −8° | 1.16 | 1034 |
+| Density −15 % | | | +26 km | 129 | 1.54 | 7, 16, 347 | −8.1, −11° | 1.90 | 1154 |
+| Density +15 % | | | +26 km | 131 | 1.52 | 7, 16, 353 | −6.9, −11° | **2.42** | 827 |
+
+What the table says:
+
+- **Every return lands,** on any of the five passes, from heading errors of −16° to +9° at the entry interface. The
+  bank reversals absorb the heading error; the TAEM interface is reached 4–9 km past its nominal point, as in
+  chapter 16.
+- **The plan is good to tens of kilometres at the entry interface,** without any correction in flight. The planned
+  and actual entry interfaces differ by −4 to +79 km. The differences come from JSBSim's gravity model against the
+  ground's J2 model over the 45 minutes from hand-over, and from the slew and burn. The guidance's range factor
+  absorbs them: chapter 16's campaign showed ±200 km to be harmless.
+- **An orbit-determination error in velocity matters more than one in position.** 0.5 m/s along the track moves the
+  entry interface by 46–81 km; 2 km in position moves it by only 6–8 km against the nominal. A velocity error changes the
+  orbit's period, and so where the vehicle is half an orbit later; a position error just shifts it. This is why orbit
+  determination before a deorbit burn is about velocity.
+- **The burn is accurate and cheap to point.** The attitude error during the burn stays within 1.5–2.2°: the jets'
+  rate deadband. A 2° pointing error wastes 0.06 % of the burn.
+- **The density cases land hard again** (1.90 and 2.42 m/s), as in 16.8. That is the landing's open item, not the
+  return's.
+
+### 17.5 Running it
+
+```bash
+./build.sh
+python3 lv/fly.py --alt 400 --incl 45 --out results/spaceplane_launch   # the launch (13.7), if not done yet
+PYTHONPATH=.pylib python3 lv/sp_mission.py                              # plan and fly the first usable pass (about 1 min)
+PYTHONPATH=.pylib python3 lv/sp_mission.py --launch                     # the same, flying the launch first
+PYTHONPATH=.pylib python3 lv/sp_mission.py --pass 4                     # a later pass (here 23 h after the launch)
+PYTHONPATH=.pylib python3 lv/sp_mission.py --od-dr 2000 --rho 1.15      # an orbit-determination error and denser air
+PYTHONPATH=.pylib python3 lv/sp_mission_campaign.py                     # the eleven cases, the table and the figures (about 12 min)
+```
+
+`results/sp_mission/` holds `mission.csv` (from 15 minutes before the burn to the TAEM interface, every 0.5 s),
+`terminal.csv` (TAEM to the stop) and `plan.json` (the uplink, the planned and actual entry interfaces, the burn).
+
+### 17.6 What is simplified, and what comes next
+
+- **Navigation is still truth,** from orbit to the stop. The obvious next step: star tracker and IMU in orbit
+  (chapter 6's stellar-inertial filter, here on the spaceplane's own units, 13.6), the IMU alone through the burn and
+  blackout, then flush air data and the landing aid in the atmosphere. The burn's accelerometer cutoff and the entry's
+  drag tracking both run on the IMU, so its errors become the return's dispersions.
+- **Perfect orbit determination at hand-over,** and a long coast that is propagated rather than flown (17.2).
+- **No phasing.** The ground waits for a pass; it does not change the orbit to make one come sooner. With 16 kg of
+  propellant before the burn, there is room for a few tens of m/s of phasing.
+- **No ground-station visibility.** The uplink is assumed to happen whenever it is needed. A real plan also needs a
+  station in view for the uplink, and tracking for the orbit determination.
+- **The engine is ideal:** constant thrust through the CG, no start-up or shutdown transients, no misalignment. The
+  attitude error during the burn (1.5°) comes from the jets' rate deadband alone.
+- **One vehicle configuration:** the remaining propellant (9 kg after the burn) is carried to the runway. A real
+  vehicle might dump it, or burn it as part of the deorbit, to land lighter and with no hazardous propellant on board.

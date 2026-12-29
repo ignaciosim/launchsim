@@ -41,7 +41,8 @@ MASS = sp.MASS - sp.OMS_PROP + PROP_LEFT
 K_SG = 1.7415e-4
 COLS = ["t", "lat", "lon", "h", "v", "gam", "chi", "mach", "qbar", "qbar_est", "heat", "heat_est", "alpha", "beta", "sigma", "alpha_cmd",
         "sigma_cmd", "mode", "drag", "d_ref", "hdot", "hdot_ref", "ld_cmd", "k_range", "range", "dpsi", "reversals", "p", "q", "r",
-        "wfl", "wfr", "bfl", "jet_imp", "w_roll", "w_pitch", "nz", "tau_x", "tau_y", "tau_z", "jets_on"]
+        "wfl", "wfr", "bfl", "jet_imp", "w_roll", "w_pitch", "nz", "tau_x", "tau_y", "tau_z", "jets_on", "engine_on", "dv", "att_err", "mass_est",
+        "mass"]
 
 
 def destination(lat, lon, az, d):
@@ -121,23 +122,48 @@ def run(out=None, rng=None, az_f=60.0, cross=0.0, dv=115.0, dgam=0.0, rho_k=1.0,
 		rng = plan_range(az_f, cross, dv, dgam, fsw_set)
 	rng += drange
 	ic, (speed, gamma) = entry_interface(efs, rng, az_f, cross, dv, dgam)
-	T = efs.p
-	de0 = float(np.interp(T.alpha_tab[-1], list(T.a_tab), list(T.de_trim)))
-	bf0 = float(np.interp(T.alpha_tab[-1], list(T.a_tab), list(T.bf_trim)))
-	f = land.make_plant(ic, {"wfl": de0, "wfr": de0, "bfll": bf0, "bflr": bf0}, (0.0, 0.0), PROP_LEFT)
-	for k, x in (("sp/rho-k", rho_k), ("sp/k-cx", k_cx), ("sp/k-cz", k_cz), ("sp/dcm", dcm)):
-		f[k] = x
-	jets = [n.replace("-", "") for n, _, _ in sp.RCS_JETS]
+	f = entry_plant(efs, ic, PROP_LEFT, rho_k, k_cx, k_cz, dcm)
 	if not quiet:
 		vi, gi = ei_from_deorbit(dv)
 		print("entry interface (deorbit burn %.0f m/s: inertial %.0f m/s at %.2f deg): %.2f deg, %.2f deg, 120 km, Earth-relative %.0f m/s at "
 		      "%.2f deg, heading %.1f deg; %.0f km to the TAEM interface; %.1f kg" % (dv, vi, gi + dgam, ic["ic/lat-geod-deg"], ic["ic/long-gc-deg"],
 		                                                                            speed, gamma, ic["ic/psi-true-deg"], rng / 1e3, MASS))
+	res, A = fly_entry(f, efs, t_max, quiet, rho_k, stop_at)
+	res.update({"ei": ic, "rng": rng, "ei_v": speed, "ei_gam": gamma})
+	if "stop" in res:
+		return res, A
+	if out:
+		os.makedirs(out, exist_ok=True)
+		land.write_csv(os.path.join(out, "entry.csv"), A, COLS)
+	if "DONE" in res["events"] and not entry_only:
+		land_after(f, efs, res, t_max, quiet, rw, taem_set, out)
+	if not quiet:
+		report(res)
+	return res, A
+
+
+def entry_plant(efs, ic, prop, rho_k=1.0, k_cx=1.0, k_cz=1.0, dcm=0.0):
+	"""JSBSim with the spaceplane at ic, surfaces at the trim for the top of the alpha profile, prop [kg] in the
+	orbital-engine tanks, the dispersion factors set"""
+	T = efs.p
+	de0 = float(np.interp(T.alpha_tab[-1], list(T.a_tab), list(T.de_trim)))
+	bf0 = float(np.interp(T.alpha_tab[-1], list(T.a_tab), list(T.bf_trim)))
+	f = land.make_plant(ic, {"wfl": de0, "wfr": de0, "bfll": bf0, "bflr": bf0}, (0.0, 0.0), prop)
+	for k, x in (("sp/rho-k", rho_k), ("sp/k-cx", k_cx), ("sp/k-cz", k_cz), ("sp/dcm", dcm)):
+		f[k] = x
+	return f
+
+
+def fly_entry(f, efs, t_max, quiet=False, rho_k=1.0, stop_at=None, t0=0.0):
+	"""the entry flight software flies the plant f (from orbit if a burn is uplinked) until the TAEM interface (DONE), a
+	crash, stop_at, or t_max. Returns the results and the log (COLS, every 0.5 s)"""
+	jets = [n.replace("-", "") for n, _, _ in sp.RCS_JETS]
 	rows, ev = [], {}
-	s, mode_prev, c, t = efs.s, -1, None, 0.0
+	s, mode_prev, c, t = efs.s, -1, None, t0
 	peak = {"heat": 0.0, "qbar": 0.0, "nz": 0.0, "nx": 0.0}
+	res = {}
 	for i in range(int(t_max * HZ)):
-		t = i / HZ
+		t = t0 + i / HZ
 		if i % DIV == 0:
 			m = f["inertia/mass-slugs"] * SLUG
 			s.t = t
@@ -149,6 +175,7 @@ def run(out=None, rng=None, az_f=60.0, cross=0.0, dv=115.0, dgam=0.0, rho_k=1.0,
 			c = efs.step()
 			for k, name in enumerate(sp.SURF):
 				f["fcs/%s-cmd-deg" % name] = c.surf[k]
+			f["fcs/throttle-cmd-norm[0]"] = c.engine_on
 			if c.mode != mode_prev:
 				ev.setdefault(ENTRY_LIB_MODES[c.mode], t)
 				if not quiet:
@@ -160,17 +187,19 @@ def run(out=None, rng=None, az_f=60.0, cross=0.0, dv=115.0, dgam=0.0, rho_k=1.0,
 			heat = K_SG * math.sqrt(rho / sp.NOSE_R) * vt ** 3
 			qb = f["aero/qbar-psf"] * 47.880259 * rho_k
 			nz = math.hypot(c.drag, c.lift) / 9.80665
-			peak["heat"], peak["qbar"], peak["nz"] = max(peak["heat"], heat), max(peak["qbar"], qb), max(peak["nz"], nz)
+			if c.mode >= ENTRY_LIB_MODES.index("PRE"):
+				peak["heat"], peak["qbar"], peak["nz"] = max(peak["heat"], heat), max(peak["qbar"], qb), max(peak["nz"], nz)
 			if i % (HZ // 2) == 0:
 				rows.append([t, f["position/lat-geod-deg"], f["position/long-gc-deg"], s.h, c.v, math.degrees(c.gam), math.degrees(math.atan2(s.v_ned[1], s.v_ned[0])),
 				             f["velocities/mach"], qb, c.qbar, heat, c.heat, math.degrees(c.alpha), math.degrees(c.beta), math.degrees(c.sigma),
 				             math.degrees(c.alpha_cmd), math.degrees(c.sigma_cmd), c.mode, c.drag, c.d_ref, c.hdot, c.hdot_ref, c.ld_cmd, c.k_range,
 				             c.range, math.degrees(c.dpsi), c.reversals, *[math.degrees(x) for x in s.w], c.surf[0], c.surf[1], c.surf[4],
-				             c.jet_imp, c.w_roll, c.w_pitch, nz, *list(c.tau), sum(1 for x in c.jet_on if x > 0)])
+				             c.jet_imp, c.w_roll, c.w_pitch, nz, *list(c.tau), sum(1 for x in c.jet_on if x > 0), c.engine_on, c.dv,
+				             math.degrees(c.att_err), c.mass, m])
 			if c.mode == ENTRY_LIB_MODES.index("DONE"):
 				break
 			if stop_at is not None and c.mode == ENTRY_LIB_MODES.index(stop_at):
-				ev["stop"] = {"range": c.range, "v": c.v, "vrot": OMEGA * (RE_S + s.h) * math.cos(s.lat) * math.sin(math.atan2(s.v_ned[1], s.v_ned[0]))}
+				res["stop"] = {"range": c.range, "v": c.v, "vrot": OMEGA * (RE_S + s.h) * math.cos(s.lat) * math.sin(math.atan2(s.v_ned[1], s.v_ned[0]))}
 				break
 		dt = 1.0 / HZ
 		sub = i % DIV
@@ -182,38 +211,35 @@ def run(out=None, rng=None, az_f=60.0, cross=0.0, dv=115.0, dgam=0.0, rho_k=1.0,
 			ev["CRASH"] = t
 			break
 	A = np.array(rows)
-	res = {"events": ev, "peak": peak, "jet_imp": c.jet_imp, "reversals": c.reversals, "ei": ic, "rng": rng, "ei_v": speed, "ei_gam": gamma}
-	if "stop" in ev:
-		res["stop"] = ev.pop("stop")
-		return res, np.array(rows)
+	res.update({"events": ev, "peak": peak, "jet_imp": c.jet_imp, "reversals": c.reversals, "t_end": t, "c": c})
 	if "DONE" in ev:
+		rw = land.Runway()
 		pos = rw.to_rw(f["position/lat-geod-deg"], f["position/long-gc-deg"], f["position/h-agl-ft"] * FT)
 		res["taem_if"] = {"t": t, "x": pos[0], "y": pos[1], "h": pos[2], "v": c.v, "mach": f["velocities/mach"], "gam": math.degrees(c.gam),
 		                  "qbar": f["aero/qbar-psf"] * 47.880259 * rho_k, "range": c.range, "dpsi": math.degrees(c.dpsi),
-		                  "alpha": math.degrees(c.alpha), "psi": f["attitude/psi-deg"]}
-	if out:
-		os.makedirs(out, exist_ok=True)
-		land.write_csv(os.path.join(out, "entry.csv"), A, COLS)
-	if "DONE" in ev and not entry_only:
-		for name in jets:
-			f["external_reactions/rcs_%s/magnitude" % name] = 0.0
-		lfs = LandingSoftware()
-		lfs.load_vehicle(sp)
-		lfs.p.mass = MASS
-		lfs.set(taem=1.0)
-		if taem_set:
-			lfs.set(**taem_set)
-		r_tab, h_tab, e_tab, st = taem.reference(lfs.p, taem.Aero(lfs.p))
-		lfs.p.ref_r[:], lfs.p.ref_h[:], lfs.p.ref_e[:] = list(r_tab), list(h_tab), list(e_tab)
-		lfs.set(de0=0.5 * (c.surf[0] + c.surf[1]), sb0=c.surf[4])
-		L, lev = land.fly(f, lfs, t, t_max, quiet, rw, log_every=6)
-		res["terminal"] = taem.summary(L, lev)
-		res["terminal_rows"] = L
-		if out:
-			land.write_csv(os.path.join(out, "terminal.csv"), L)
-	if not quiet:
-		report(res)
+		                  "alpha": math.degrees(c.alpha), "psi": f["attitude/psi-deg"], "mass": f["inertia/mass-slugs"] * SLUG}
 	return res, A
+
+
+def land_after(f, efs, res, t_max, quiet, rw, taem_set=None, out=None):
+	"""hand the running plant from the entry software to the TAEM and landing software (sp_alg) and fly to the stop"""
+	c, t = res["c"], res["t_end"]
+	for n, _, _ in sp.RCS_JETS:
+		f["external_reactions/rcs_%s/magnitude" % n.replace("-", "")] = 0.0
+	lfs = LandingSoftware()
+	lfs.load_vehicle(sp)
+	lfs.p.mass = f["inertia/mass-slugs"] * SLUG
+	lfs.set(taem=1.0)
+	if taem_set:
+		lfs.set(**taem_set)
+	r_tab, h_tab, e_tab, st = taem.reference(lfs.p, taem.Aero(lfs.p))
+	lfs.p.ref_r[:], lfs.p.ref_h[:], lfs.p.ref_e[:] = list(r_tab), list(h_tab), list(e_tab)
+	lfs.set(de0=0.5 * (c.surf[0] + c.surf[1]), sb0=c.surf[4])
+	L, lev = land.fly(f, lfs, t, t_max, quiet, rw, log_every=6)
+	res["terminal"] = taem.summary(L, lev)
+	res["terminal_rows"] = L
+	if out:
+		land.write_csv(os.path.join(out, "terminal.csv"), L)
 
 
 def report(r):

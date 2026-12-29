@@ -125,7 +125,7 @@ def onboard_tables(sp):
 
 
 # ---------------------------------------------------------------------------------------------- entry (step 13)
-ENTRY_LIB_MODES = ["PRE", "GLIDE", "TRANS", "DONE"]
+ENTRY_LIB_MODES = ["ORBIT", "BURN", "PRE", "GLIDE", "TRANS", "DONE"]
 N_V, N_EA, N_JET = 16, 11, 12
 ENTRY_A = np.arange(10.0, 30.01, 2.0)
 ENTRY_CACHE = os.path.join(ROOT, "results", "cache", "sp_entry_tables.npz")
@@ -149,7 +149,8 @@ class EntrySensors(ctypes.Structure):
 class EntryCommands(ctypes.Structure):
 	_fields_ = [("surf", D * N_SURF), ("jet_on", D * N_JET), ("mode", I), ("reversals", I)] + \
 	           [(n, D) for n in ("alpha", "beta", "sigma", "alpha_cmd", "sigma_cmd", "v", "gam", "hdot", "drag", "lift", "qbar", "heat",
-	                             "d_ref", "hdot_ref", "ld_cmd", "k_range", "range", "dpsi")] + [("tau", D * 3), ("w_roll", D), ("w_pitch", D), ("jet_imp", D)]
+	                             "d_ref", "hdot_ref", "ld_cmd", "k_range", "range", "dpsi")] + [("tau", D * 3), ("w_roll", D), ("w_pitch", D), ("jet_imp", D)] + \
+	           [(n, D) for n in ("engine_on", "dv", "att_err", "mass")]
 
 
 _EG = ["sig0", "d_c", "v_tr", "v_end", "qbar_T", "q_max", "k_sg", "r_nose", "n_max", "h_scale", "wn", "zeta",
@@ -163,7 +164,8 @@ class EntryParams(ctypes.Structure):
 	           [(n, D * N_V) for n in ("v_tab", "alpha_tab", "ld_tab", "cd_tab")] + \
 	           [(n, D * N_EA) for n in ("a_tab", "cm_de", "cl_da", "cn_da", "de_trim", "bf_trim", "c_drag")] + \
 	           [(n, D) for n in _EG] + [(n, D) for n in ("qbar_max", "g_min", "tr_lo", "tr_hi", "ki_drag", "i_drag_max")] + [(n, D) for n in _EC] + [("k_w", D * 3), ("q_roll", D * 2), ("q_pitch", D * 2)] + \
-	           [(n, D) for n in ("db_rate", "t_min_on", "da_max", "ki_w", "tau_i_max")] + [("grp", (I * 4) * 6)]
+	           [(n, D) for n in ("db_rate", "t_min_on", "da_max", "ki_w", "tau_i_max")] + [("grp", (I * 4) * 6)] + \
+	           [(n, D) for n in ("t_ig", "dv_burn", "isp", "k_att", "w_slew", "att_db", "h_pre")]
 
 
 def entry_tables(sp):

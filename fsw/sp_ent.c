@@ -148,6 +148,11 @@ void SE_Defaults(SeParams *p)
 	p->q_roll[1] = 700.0;
 	p->q_pitch[0] = 700.0;
 	p->q_pitch[1] = 1300.0;
+	p->isp = 320.0;
+	p->h_pre = 100e3;
+	p->k_att = 0.2;
+	p->w_slew = 2.0 * D2R;
+	p->att_db = 3.0 * D2R;
 	p->db_rate = 0.3 * D2R;
 	p->t_min_on = 0.004;
 	p->da_max = 15.0;
@@ -159,10 +164,58 @@ void SE_Defaults(SeParams *p)
 void SE_Init(SeState *s)
 {
 	memset(s, 0, sizeof(*s));
+	s->mode = SE_PRE;                              /* ORBIT instead if a burn is uplinked (first step) */
 	s->side = 1.0;
 	s->k = 1.0;
 	s->t_guid = -1e9;
 	s->t_prev = -1.0;
+}
+
+/* slew: the body rate that turns the body toward a desired attitude (desired x and z axes in NED), about the
+ * eigenaxis, at k x angle up to wmax; returns the angle left [rad]. C: body -> NED */
+static double slew(double C[3][3], const double *xd, const double *zd, double k, double wmax, double *wc)
+{
+	double yd[3] = {zd[1] * xd[2] - zd[2] * xd[1], zd[2] * xd[0] - zd[0] * xd[2], zd[0] * xd[1] - zd[1] * xd[0]};
+	double R[3][3], q0, q[3], n, ang;
+	int i;
+	for (i = 0; i < 3; i++) {                       /* R = C^T D: the desired axes in body coordinates (columns) */
+		R[i][0] = C[0][i] * xd[0] + C[1][i] * xd[1] + C[2][i] * xd[2];
+		R[i][1] = C[0][i] * yd[0] + C[1][i] * yd[1] + C[2][i] * yd[2];
+		R[i][2] = C[0][i] * zd[0] + C[1][i] * zd[1] + C[2][i] * zd[2];
+	}
+	q0 = 0.5 * sqrt(fmax(1.0 + R[0][0] + R[1][1] + R[2][2], 0.0));
+	if (q0 > 0.1) {
+		q[0] = (R[2][1] - R[1][2]) / (4.0 * q0);
+		q[1] = (R[0][2] - R[2][0]) / (4.0 * q0);
+		q[2] = (R[1][0] - R[0][1]) / (4.0 * q0);
+	} else {                                        /* near 180 deg: the axis from the largest diagonal term */
+		int a = (R[0][0] >= R[1][1] && R[0][0] >= R[2][2]) ? 0 : (R[1][1] >= R[2][2] ? 1 : 2), b = (a + 1) % 3, c = (a + 2) % 3;
+		double qa = 0.5 * sqrt(fmax(1.0 + R[a][a] - R[b][b] - R[c][c], 1e-12));
+		q[a] = qa;
+		q[b] = (R[b][a] + R[a][b]) / (4.0 * qa);
+		q[c] = (R[c][a] + R[a][c]) / (4.0 * qa);
+		q0 = (R[c][b] - R[b][c]) / (4.0 * qa);
+		if (q0 < 0.0) {
+			q0 = -q0;
+			for (i = 0; i < 3; i++)
+				q[i] = -q[i];
+		}
+	}
+	n = sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+	ang = 2.0 * atan2(n, q0);
+	for (i = 0; i < 3; i++)
+		wc[i] = n > 1e-9 ? q[i] / n * fmin(k * ang, wmax) : 0.0;
+	return ang;
+}
+
+static void unit(double *a)
+{
+	double n = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+	if (n > 1e-12) {
+		a[0] /= n;
+		a[1] /= n;
+		a[2] /= n;
+	}
 }
 
 static void jets(SeState *s, const SeParams *p, const double *tj, const double *ew, double dt, double *on)
@@ -201,8 +254,10 @@ static void jets(SeState *s, const SeParams *p, const double *tj, const double *
 		on[j] = fmin(on[j], dt);
 }
 
-void SE_Step(SeState *s, const SeParams *p, const SeSensors *in, SeCommands *out)
+void SE_Step(SeState *s, const SeParams *p_in, const SeSensors *in, SeCommands *out)
 {
+	SeParams pm = *p_in;                           /* the parameters, with the current mass estimate */
+	const SeParams *p = &pm;
 	double dt = s->t_prev < 0.0 ? 1.0 / 60.0 : clampd(in->t - s->t_prev, 1e-4, 0.1);
 	double cf = cos(in->phi), sf = sin(in->phi), ct = cos(in->theta), st = sin(in->theta), cp = cos(in->psi), sp = sin(in->psi);
 	/* body -> NED */
@@ -214,6 +269,9 @@ void SE_Step(SeState *s, const SeParams *p, const SeSensors *in, SeCommands *out
 	int i, j;
 	memset(out, 0, sizeof(*out));
 	s->t_prev = in->t;
+	if (!s->init)
+		s->mass = p_in->mass;
+	pm.mass = s->mass;
 	for (i = 0; i < 3; i++)
 		vb[i] = C[0][i] * in->v_ned[0] + C[1][i] * in->v_ned[1] + C[2][i] * in->v_ned[2];
 	V = fmax(sqrt(vb[0] * vb[0] + vb[1] * vb[1] + vb[2] * vb[2]), 1.0);
@@ -271,13 +329,34 @@ void SE_Step(SeState *s, const SeParams *p, const SeSensors *in, SeCommands *out
 		s->init = 1;
 		s->alpha_cmd = alpha;
 		s->side = dpsi >= 0.0 ? 1.0 : -1.0;
+		if (p->dv_burn > 0.0) {
+			s->mode = SE_ORBIT;
+			s->slew = 1;
+		}
+	}
+
+	/* ---------------- deorbit ---------------- */
+	if (s->mode == SE_ORBIT && in->t >= p->t_ig)
+		s->mode = SE_BURN;
+	if (s->mode == SE_BURN) {
+		s->dv += in->f_b[0] * dt;                  /* the engine thrusts along +x: the accelerometers measure it */
+		if (s->dv >= p->dv_burn) {
+			s->mode = SE_PRE;
+			s->mass = p_in->mass * exp(-s->dv / (p->isp * G0));
+			pm.mass = s->mass;
+			s->slew = 1;
+			s->alpha_cmd = interp(V, p->v_tab, p->alpha_tab, SE_N_V) * D2R;
+			s->side = dpsi >= 0.0 ? 1.0 : -1.0;
+			s->t_guid = -1e9;
+		}
 	}
 
 	/* ---------------- guidance ---------------- */
-	if (s->mode != SE_DONE && in->t - s->t_guid >= p->dt_guid - 1e-9) {
+	if (s->mode >= SE_PRE && s->mode != SE_DONE && in->t - s->t_guid >= p->dt_guid - 1e-9) {
 		double dg = in->t - s->t_guid > 10.0 ? p->dt_guid : in->t - s->t_guid, at;
 		s->t_guid = in->t;
-		if (s->mode == SE_PRE && drag > p->d_pre && hdot > p->hdot_pre)
+		/* below h_pre only: at burn cutoff the accelerometers still see the engine's thrust, which looks like drag */
+		if (s->mode == SE_PRE && drag > p->d_pre && hdot > p->hdot_pre && in->h < p->h_pre)
 			s->mode = SE_GLIDE;
 		if (s->mode == SE_GLIDE && V < p->v_tr)
 			s->mode = SE_TRANS;
@@ -334,7 +413,7 @@ void SE_Step(SeState *s, const SeParams *p, const SeSensors *in, SeCommands *out
 		double wr = smooth(qbar, p->q_roll), wp = smooth(qbar, p->q_pitch), ac = s->alpha_cmd / D2R;
 		double qsc = qbar * p->sref * p->cref, qsb = qbar * p->sref * p->bref, de_t, bf_t, de_i = 0.0, da = 0.0, tys = 0.0, txs = 0.0, tya = 0.0;
 		double cmde = interp(ac, p->a_tab, p->cm_de, SE_N_A), clda = interp(ac, p->a_tab, p->cl_da, SE_N_A), cnda = interp(ac, p->a_tab, p->cn_da, SE_N_A);
-		if (s->mode != SE_DONE)
+		if (s->mode >= SE_PRE && s->mode != SE_DONE)
 			s->i_alpha = clampd(s->i_alpha + e_a * dt, -0.3, 0.3);
 		/* the velocity vector's own rotation, so a steady turn needs no alpha or beta error */
 		gd = (lift * cos(sigma) - geff * cos(gam)) / V;
@@ -347,13 +426,40 @@ void SE_Step(SeState *s, const SeParams *p, const SeSensors *in, SeCommands *out
 		wc[0] = sigdot * vh[0] + wt[0];
 		wc[1] = sigdot * vh[1] + p->k_alpha * e_a + p->ki_alpha * s->i_alpha + wt[1];
 		wc[2] = sigdot * vh[2] + p->k_beta * beta + wt[2];
+		s->att_err = 0.0;
+		if (s->mode == SE_ORBIT || s->mode == SE_BURN) {
+			/* burn attitude: nose against the inertial velocity, belly down */
+			double xd[3] = {-in->v_ned[0], -(in->v_ned[1] + OMEGA_E * r * cos(in->lat)), -in->v_ned[2]}, zd[3], dz;
+			unit(xd);
+			dz = xd[2];
+			zd[0] = -dz * xd[0];
+			zd[1] = -dz * xd[1];
+			zd[2] = 1.0 - dz * xd[2];
+			unit(zd);
+			s->att_err = slew(C, xd, zd, p->k_att, p->w_slew, wc);
+			s->i_alpha = 0.0;
+		} else if (s->mode == SE_PRE && s->slew) {
+			/* entry attitude: alpha from the profile about the Earth-relative velocity, wings level */
+			double up[3] = {0.0, 0.0, -1.0}, l[3], xd[3], zd[3], ca = cos(s->alpha_cmd), sa = sin(s->alpha_cmd), uv = -vn[2];
+			for (i = 0; i < 3; i++)
+				l[i] = up[i] - uv * vn[i];
+			unit(l);
+			for (i = 0; i < 3; i++) {
+				xd[i] = ca * vn[i] + sa * l[i];
+				zd[i] = sa * vn[i] - ca * l[i];
+			}
+			s->att_err = slew(C, xd, zd, p->k_att, p->w_slew, wc);
+			s->i_alpha = 0.0;
+			if (s->att_err < p->att_db)
+				s->slew = 0;
+		}
 		for (i = 0; i < 3; i++) {
 			ew[i] = wc[i] - in->w[i];
 			tq[i] = I[i] * p->k_w[i] * ew[i];
 		}
 		/* pitch: integral of the moment demand once the surfaces fly it (trim changes as the flow leaves the
 		 * hypersonic regime); held while the jets fly pitch */
-		if (s->mode != SE_DONE && wp > 0.5)
+		if (s->mode >= SE_PRE && s->mode != SE_DONE && wp > 0.5)
 			s->tau_i = clampd(s->tau_i + I[1] * p->ki_w * ew[1] * dt, -p->tau_i_max, p->tau_i_max);
 		tq[1] += s->tau_i;
 		/* surfaces: pitch trim scheduled with alpha; increments as their share of the moment grows */
@@ -414,4 +520,8 @@ void SE_Step(SeState *s, const SeParams *p, const SeSensors *in, SeCommands *out
 	out->range = range;
 	out->dpsi = dpsi;
 	out->jet_imp = s->jet_imp;
+	out->engine_on = s->mode == SE_BURN ? 1.0 : 0.0;
+	out->dv = s->dv;
+	out->att_err = s->att_err;
+	out->mass = s->mass;
 }

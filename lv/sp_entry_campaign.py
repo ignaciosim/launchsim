@@ -32,6 +32,8 @@ import land  # noqa: E402
 
 BLUE, ORANGE, AQUA, RED, PURPLE = "#257de0", "#f47230", "#00b894", "#c0392b", "#8e44ad"
 INK, INK2, STRUCT = "#191919", "#666666", "#b8b8b8"
+MI = sp_entry.ENTRY_LIB_MODES.index
+GL = MI("GLIDE")
 PLAN = "plan"   # the case flies the nominal plan's entry-interface range (a dispersion), not its own plan
 CASES = [("nominal", {}),
          # planned: the ground plans the entry interface for each of these
@@ -100,7 +102,7 @@ def fig_nominal(r, A, efs, path):
 	ax.annotate("runway", (rw["lon"], rw["lat"]), xytext=(6, 4), textcoords="offset points", fontsize=8.5, color=BLUE)
 	rv = np.where(np.diff(np.sign(C["sigma_cmd"])) != 0)[0]
 	for k in rv:
-		if C["mode"][k] >= 1:
+		if C["mode"][k] >= GL:
 			ax.scatter([np.degrees(lon[k])], [C["lat"][k]], color=ORANGE, s=14, zorder=4)
 	ax.plot([], [], "o", color=ORANGE, ms=4, label="bank reversals")
 	ax.legend(frameon=False, fontsize=8.5, loc="lower right")
@@ -139,7 +141,7 @@ def fig_nominal(r, A, efs, path):
 	_style(a2)
 	# drag vs reference (speed)
 	a3 = fig.add_axes([0.05, 0.38, 0.42, 0.26])
-	g = C["mode"] >= 1
+	g = C["mode"] >= GL
 	a3.plot(C["v"], C["drag"], color=INK, lw=1.8, label="measured drag (accelerometers)")
 	a3.plot(C["v"][g], C["d_ref"][g], color=BLUE, lw=1.2, ls="--", label="reference drag")
 	for e, nm in (("GLIDE", "glide"), ("TRANS", "transition")):
@@ -262,8 +264,8 @@ def fig_3d(r, A, path, exag=25.0):
 	lo = np.linspace(lon.min() - 0.12, lon.max() + 0.12, 60)
 	LA, LO = np.meshgrid(la, lo)
 	ax.plot_wireframe(R * np.cos(LA) * np.cos(LO), R * np.cos(LA) * np.sin(LO), R * np.sin(LA), color="#dddddd", lw=0.4, rstride=3, cstride=3)
-	cols = {0: INK2, 1: BLUE, 2: ORANGE, 3: AQUA}
-	for m, nm in ((0, "pre-entry (wings level)"), (1, "drag-tracking glide"), (2, "transition")):
+	cols = {MI("PRE"): INK2, MI("GLIDE"): BLUE, MI("TRANS"): ORANGE}
+	for m, nm in ((MI("PRE"), "pre-entry (wings level)"), (MI("GLIDE"), "drag-tracking glide"), (MI("TRANS"), "transition")):
 		k = C["mode"] == m
 		if k.any():
 			ax.plot(X[k], Y[k], Z[k], color=cols[m], lw=2.2, label=nm)

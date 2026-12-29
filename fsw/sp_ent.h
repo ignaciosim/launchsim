@@ -2,6 +2,14 @@
  * to the TAEM interface (760 m/s Earth-relative, about Mach 2.5, ~29 km), where sp_alg.c takes over.
  * C99, no dependency on the simulator.
  *
+ * Deorbit (step 14; only when the ground has uplinked a burn, dv_burn > 0):
+ *   ORBIT  slew on the jets to the burn attitude and hold it: nose against the inertial velocity (the engine
+ *          thrusts along +x), belly down
+ *   BURN   at t_ig: engine on, attitude held, until the accelerometers have measured dv_burn; the mass estimate
+ *          is then reduced by the rocket equation
+ *   then PRE starts with a slew to the entry attitude (alpha from the profile, wings level, about the
+ *   Earth-relative velocity)
+ *
  * Guidance (the Space Shuttle's scheme, simplified; ~1 Hz):
  *   PRE    pre-entry: wings level, alpha held, until the first pull-up is over (drag > d_pre and hdot > hdot_pre)
  *   GLIDE  drag tracking: a reference drag profile against speed (capped by the nose heating rate and the load
@@ -31,7 +39,7 @@
 #define SE_N_JET 12
 #define SE_N_SURF 7    /* wfl wfr bful bfur bfll bflr rud [deg], as sp_alg.h */
 
-enum { SE_PRE, SE_GLIDE, SE_TRANS, SE_DONE };
+enum { SE_ORBIT, SE_BURN, SE_PRE, SE_GLIDE, SE_TRANS, SE_DONE };
 
 typedef struct {
 	double t;
@@ -53,6 +61,10 @@ typedef struct {
 	double tau[3];             /* moment demand [N m] */
 	double w_roll, w_pitch;    /* surface share of roll and pitch */
 	double jet_imp;            /* jet impulse since the start [N s] */
+	double engine_on;          /* orbital engine: 1 on, 0 off */
+	double dv;                 /* burn velocity change measured so far [m/s] */
+	double att_err;            /* attitude error to the slew target [rad] (0 when not slewing) */
+	double mass;               /* mass estimate [kg] */
 } SeCommands;
 
 typedef struct {
@@ -76,12 +88,19 @@ typedef struct {
 	double tr_lo, tr_hi, ki_drag, i_drag_max;   /* transition drag bounds (x TAEM drag); drag-error integral gain, limit */
 	double k_sig, sigdot_max, k_alpha, ki_alpha, k_beta, k_w[3], q_roll[2], q_pitch[2], db_rate, t_min_on, da_max, ki_w, tau_i_max;
 	int grp[6][4];                         /* jet select: +roll, -roll, +pitch, -pitch, +yaw, -yaw; jet indices, -1 unused */
+	/* deorbit (uplinked by the ground; dv_burn 0: start in PRE at entry interface) */
+	double t_ig, dv_burn;                  /* ignition time [s], burn velocity change [m/s] */
+	double isp;                            /* orbital engine [s] */
+	double k_att, w_slew, att_db;          /* slew: rate per attitude error [1/s], rate limit [rad/s], done below [rad] */
+	double h_pre;                          /* pre-entry ends only below this height [m] */
 } SeParams;
 
 typedef struct {
 	int mode, reversals, init;
 	double side, k, t_guid, alpha_cmd, sigma_cmd, d_ref, hdot_ref, ld_cmd, range, dpsi;
 	double i_alpha, t_prev, jet_imp, tau_i, i_drag;
+	double mass, dv, att_err;
+	int slew;
 	double resid[6];                       /* sigma-delta residual impulse per jet group [N m s] */
 } SeState;
 
