@@ -74,6 +74,18 @@ static void ref_at(const SpParams *p, double R, double *h, double *dhdr, double 
 		k++;
 	f = (R - p->ref_r[k]) / (p->ref_r[k + 1] - p->ref_r[k]);
 	*dhdr = (p->ref_h[k + 1] - p->ref_h[k]) / (p->ref_r[k + 1] - p->ref_r[k]);
+	/* the slope is blended towards the neighbouring segments' so that the sink-rate command has no steps at the
+	 * table's breakpoints (each step would kick the angle of attack) */
+	{
+		double fc = clampd(f, 0.0, 1.0);
+		if (fc < 0.5 && k > 0) {
+			double s0 = (p->ref_h[k] - p->ref_h[k - 1]) / (p->ref_r[k] - p->ref_r[k - 1]);
+			*dhdr = s0 + (*dhdr - s0) * (0.5 + fc);
+		} else if (fc >= 0.5 && k < SP_N_REF - 2) {
+			double s2 = (p->ref_h[k + 2] - p->ref_h[k + 1]) / (p->ref_r[k + 2] - p->ref_r[k + 1]);
+			*dhdr = *dhdr + (s2 - *dhdr) * (fc - 0.5);
+		}
+	}
 	*h = p->ref_h[k] + f * (p->ref_h[k + 1] - p->ref_h[k]);
 	*e = p->ref_e[k] + f * (p->ref_e[k + 1] - p->ref_e[k]);
 }
@@ -198,7 +210,7 @@ void SP_Defaults(SpParams *p)
 	p->k_qb = 0.01;
 	p->m_trim = 1.3;
 	p->de_trim = 0.0;
-	p->k_sbt = 0.5;
+	p->k_sbt = 0.3;
 	p->sb_nom = 15.0;
 	p->k_sbe = 0.02;
 	p->de_sturn = 1500.0;
@@ -394,6 +406,11 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 		}
 		rtg = tan_len * fac_t + p->r_hac * arc - p->x_hx * fac_f;   /* range to go through the air [m] */
 		ref_at(p, rtg, &hh, &dh, &e_ref);
+		/* the outer glideslope will want v_ref plus the headwind (k_wind): ask for that energy too */
+		{
+			double dv = p->k_wind * fmax(-s->wind[0], 0.0);
+			e_ref += ((p->v_ref + dv) * (p->v_ref + dv) - p->v_ref * p->v_ref) / (2.0 * G0) * 1.4;   /* TAS^2/EAS^2 ~1.4 at ~3.5 km */
+		}
 		e_err = h + v * v / (2.0 * G0) - e_ref;
 		/* thresholds grow with the range to go: far out there is time to correct by the altitude profile alone (the
 		 * Shuttle's S-turn and low-energy limits widened with range too) */
@@ -536,7 +553,7 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 		if (taem && M > p->m_trim) {
 			/* supersonic: the body flaps trim pitch (13.5): open them while the elevons sit trailing-edge down, close them
 			 * while they sit up, so the elevons keep their range for roll */
-			sb_t = clampd(s->sb + p->k_sbt * (s->de_i - p->de_trim), 0.0, 25.0);
+			sb_t = clampd(s->sb + p->k_sbt * (s->de_i - p->de_trim) * dt, 0.0, 25.0);   /* integrating: k_sbt deg/s per deg */
 		} else if (taem) {
 			/* subsonic: the speedbrake is the energy control */
 			sb_t = s->low_e ? 0.0 : clampd(p->sb_nom + p->k_sbe * e_err, 0.0, p->sb_max);

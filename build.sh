@@ -9,4 +9,4 @@ echo "built build/mil/liblv_gnc.so"
 gcc $CFLAGS -Ifsw fsw/cap_gnc.c fsw/lv_rcs.c fsw/lv_fdir.c -lm -o build/mil/libcap_gnc.so
 echo "built build/mil/libcap_gnc.so (the entry capsule, step 9)"
 gcc $CFLAGS -Ifsw fsw/sp_alg.c -lm -o build/mil/libsp_alg.so
-echo "built build/mil/libsp_alg.so (the spaceplane's approach and landing, step 11)"
+echo "built build/mil/libsp_alg.so (the spaceplane from Mach 2.5 to the stop, steps 11-12)"

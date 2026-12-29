@@ -13,6 +13,7 @@ spaceplane_avionics_phases.png  which sensors, links and effectors work from orb
 spaceplane_avionics_layout.png  3D: where each unit sits, against the estimated entry temperatures
 spaceplane_surfaces.png   3D: the seven control surfaces, their signs and mixing, effectiveness subsonic and hypersonic
 spaceplane_rcs.png        3D: the 12 reaction jets, which way each pushes, and which jets make which moment
+taem_geometry.png         plan view of TAEM: the heading-alignment circle, the legs of the range to go, an S-turn
 """
 import math
 import os
@@ -853,6 +854,64 @@ def sketch_rcs(path):
 	plt.close(fig)
 
 
+def sketch_taem_geometry(path):
+	"""plan view: the heading-alignment circle, the tangent point, the three legs of the range to go, an S-turn"""
+	fig, ax = plt.subplots(figsize=(14, 7.5), dpi=105)
+	R, xh = 4.0, -9.0
+	t = np.linspace(0, 2 * np.pi, 300)
+	for sd, ls, al in ((1, "-", 1.0), (-1, "--", 0.5)):
+		ax.plot(xh + R * np.cos(t), sd * R + R * np.sin(t), color=STRUCT if sd < 0 else INK2, lw=1.2, ls=ls, alpha=al)
+	ax.text(xh, -R - 0.7, "the other HAC\n(chosen when its range\nsuits the energy better)", ha="center", va="top", fontsize=8.5, color=INK2)
+	ax.plot([0, 2.5], [0, 0], color=INK, lw=5, solid_capstyle="butt")
+	ax.text(1.25, 0.7, "runway", ha="center", fontsize=9, color=INK)
+	ax.plot([xh, 0], [0, 0], color=BLUE, lw=2.2)
+	ax.text(xh / 2 - 1.0, 0.7, "final leg: %d km" % -xh, ha="center", fontsize=9, color=BLUE)
+	P = np.array([-46.0, 22.0])
+	C = np.array([xh, R])
+	d = P - C
+	b, a = np.arctan2(d[1], d[0]), np.arccos(R / np.hypot(*d))
+	T = C + R * np.array([np.cos(b - a), np.sin(b - a)])
+	ax.plot([P[0], T[0]], [P[1], T[1]], color=INK, lw=2.2)
+	ax.scatter(*P, color=INK, s=30, zorder=5)
+	ax.annotate("vehicle\n(Mach 2.5 at the start)", P, xytext=(-10, 12), textcoords="offset points", fontsize=9, color=INK, ha="center")
+	ax.scatter(*T, color=ORANGE, s=40, zorder=5)
+	ax.annotate("tangent point", T, xytext=(-95, -4), textcoords="offset points", fontsize=9, color=ORANGE)
+	th0 = np.arctan2(T[1] - C[1], T[0] - C[0])
+	th1 = -np.pi / 2
+	arc = np.linspace(th0, th1 - 2 * np.pi if th1 > th0 else th1, 80)
+	if arc[-1] > th0:
+		arc = np.linspace(th0, th1 - 2 * np.pi, 80)
+	ax.plot(C[0] + R * np.cos(arc), C[1] + R * np.sin(arc), color=ORANGE, lw=2.6)
+	ax.annotate("", xy=(C[0] + R * np.cos(arc[-3]), C[1] + R * np.sin(arc[-3])), xytext=(C[0] + R * np.cos(arc[-8]), C[1] + R * np.sin(arc[-8])),
+	            arrowprops=dict(arrowstyle="-|>", color=ORANGE, lw=1.5))
+	ax.text(C[0] + R + 0.8, C[1] + 0.5, "around the HAC (radius 4 km):\nbank for the radius\nat the ground speed", fontsize=8.5, color=ORANGE, ha="left", va="center")
+	ax.scatter([xh], [0], color=BLUE, s=30, zorder=5)
+	ax.annotate("HAC exit: lined up, on the glideslope,\n3.5 km up, 105 m/s EAS: the landing takes over", (xh, 0), xytext=(30, -40),
+	            textcoords="offset points", fontsize=8.5, color=BLUE, arrowprops=dict(arrowstyle="-", color=BLUE, lw=0.6))
+	mid = (P + T) / 2
+	ax.text(mid[0] + 1.5, mid[1] + 1.2, "tangent leg", fontsize=9, color=INK, rotation=np.degrees(np.arctan2(T[1] - P[1], T[0] - P[0])))
+	# an S-turn
+	u = (T - P) / np.hypot(*(T - P))
+	nrm = np.array([u[1], -u[0]]) * -1
+	s0 = P + u * 6
+	ss = np.linspace(0, 1, 60)
+	sturn = s0[None, :] + np.outer(ss * 14, u) + np.outer(np.sin(np.pi * ss) * 7, nrm)
+	ax.plot(sturn[:, 0], sturn[:, 1], color=RED, lw=1.6, ls=(0, (5, 3)))
+	ax.text(sturn[30, 0] - 1, sturn[30, 1] + 0.8, "S-turn: too much energy for the range left,\nfly 80\u00b0 off course until it is burnt off",
+	        fontsize=8.5, color=RED, ha="center", va="bottom")
+	ax.text(-46, -8.5, "range to go = tangent leg + arc + final leg, each stretched by airspeed / ground speed along it (wind)\n"
+	        "energy height E = h + V\u00b2/2g is compared with the reference E(range): S-turn if far above it,\n"
+	        "glide at maximum L/D if far below it; in between the speedbrake (subsonic) and the altitude profile close the gap",
+	        fontsize=9, color=INK, va="top")
+	ax.set_aspect("equal")
+	ax.set_xlim(-50, 6)
+	ax.set_ylim(-13, 30)
+	ax.axis("off")
+	ax.set_title("TAEM geometry, seen from above (runway frame, not to scale across the legs)", fontsize=11, color=INK, loc="left")
+	fig.savefig(path, dpi=105, bbox_inches="tight")
+	plt.close(fig)
+
+
 def main():
 	out = HERE
 	chart_chain(os.path.join(out, "spaceplane_chain.png"))
@@ -865,6 +924,7 @@ def main():
 	chart_avionics_phases(os.path.join(out, "spaceplane_avionics_phases.png"))
 	sketch_surfaces(os.path.join(out, "spaceplane_surfaces.png"))
 	sketch_rcs(os.path.join(out, "spaceplane_rcs.png"))
+	sketch_taem_geometry(os.path.join(out, "taem_geometry.png"))
 
 
 if __name__ == "__main__":
