@@ -43,14 +43,14 @@ def fig_nominal(A, cols, ev, path):
 	fig = plt.figure(figsize=(15, 9.5), dpi=105)
 	ax = fig.add_axes([0.06, 0.58, 0.9, 0.36])
 	ax.plot(C["x"] / 1000, C["h"], color=INK, lw=2)
-	air = C["mode"] <= 2                      # the reference profile ends where the flare takes over
+	air = (C["mode"] >= land.MODES.index("OGS")) & (C["mode"] <= land.MODES.index("IGS"))                     # the reference profile ends where the flare takes over
 	ax.plot(C["x"][air] / 1000, C["h_ref"][air], color=BLUE, lw=1, ls="--")
-	cols_m = {0: STRUCT, 1: ORANGE, 2: AQUA, 3: RED}
-	for m, name in ((0, "outer glideslope, 22 deg through the air, speed held by the speedbrake"), (1, "pre-flare: a 2.5 km circle"),
-	                (3, "flare: exponential on the main-gear height")):
+	O = land.MODES.index("OGS")
+	for m, name in ((O, "outer glideslope, 22 deg through the air, speed held by the speedbrake"), (O + 1, "pre-flare: a 2.5 km circle"),
+	                (O + 3, "flare: exponential on the main-gear height")):
 		k = np.where(C["mode"] == m)[0]
 		if len(k):
-			ax.annotate(name, (C["x"][k[0]] / 1000, C["h"][k[0]]), xytext=(40, -35) if m == 0 else (15, 25), textcoords="offset points",
+			ax.annotate(name, (C["x"][k[0]] / 1000, C["h"][k[0]]), xytext=(40, -35) if m == O else (15, 25), textcoords="offset points",
 			            fontsize=9, color=INK, arrowprops=dict(arrowstyle="-", color=INK2, lw=0.6))
 	ax.axvspan(0, 2.5, ymin=0, ymax=0.015, color=INK2)
 	ax.text(1.25, 80, "runway, 2.5 km", ha="center", fontsize=9, color=INK2)

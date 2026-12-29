@@ -1,4 +1,5 @@
-/* sp_alg.c -- the spaceplane's approach and landing flight software (step 11). See sp_alg.h.
+/* sp_alg.c -- the spaceplane's flight software from Mach 2.5 to the stop: TAEM (step 12), approach and landing
+ * (step 11). See sp_alg.h.
  *
  * Credit: the cascade (guidance -> flight-path command -> pitch loop), the exponential flare with its one-way
  * nose-down limit, derotation, rollout and the autobrake follow the autoland project's 737 law (al_law.c), rewritten
@@ -16,13 +17,101 @@
 
 static double clampd(double x, double lo, double hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
-static double tab(const double *t, double alpha)
+static const double MACH_GRID[SP_N_M] = {0.6, 0.9, 1.2, 1.5, 2.0, 2.5, 3.0};
+
+static double wrap(double a) { return atan2(sin(a), cos(a)); }
+
+/* bilinear lookup in an onboard [Mach][alpha] table, clamped at the edges */
+static double tab(const double t[SP_N_M][SP_N_A], double alpha, double mach)
 {
-	double a = clampd(alpha / D2R, 0.0, 30.0) / 5.0;
-	int k = (int)a;
+	double a = clampd(alpha / D2R, 0.0, 30.0) / 5.0, fm, r0, r1;
+	int k = (int)a, j = 0;
 	if (k >= SP_N_A - 1)
 		k = SP_N_A - 2;
-	return t[k] + (t[k + 1] - t[k]) * (a - k);
+	mach = clampd(mach, MACH_GRID[0], MACH_GRID[SP_N_M - 1]);
+	while (j < SP_N_M - 2 && mach > MACH_GRID[j + 1])
+		j++;
+	fm = (mach - MACH_GRID[j]) / (MACH_GRID[j + 1] - MACH_GRID[j]);
+	r0 = t[j][k] + (t[j][k + 1] - t[j][k]) * (a - k);
+	r1 = t[j + 1][k] + (t[j + 1][k + 1] - t[j + 1][k]) * (a - k);
+	return r0 + (r1 - r0) * fm;
+}
+
+static double tab1m(const double *t, double mach)
+{
+	int j = 0;
+	mach = clampd(mach, MACH_GRID[0], MACH_GRID[SP_N_M - 1]);
+	while (j < SP_N_M - 2 && mach > MACH_GRID[j + 1])
+		j++;
+	return t[j] + (t[j + 1] - t[j]) * (mach - MACH_GRID[j]) / (MACH_GRID[j + 1] - MACH_GRID[j]);
+}
+
+/* the angle of attack that gives a lift coefficient, from the onboard lift table (monotonic over 0..30 deg) */
+static double alpha_for_cl(const SpParams *p, double cl, double mach)
+{
+	double lo = 0.0, hi = 30.0 * D2R;
+	int i;
+	if (cl <= tab(p->c_lift, lo, mach))
+		return lo;
+	if (cl >= tab(p->c_lift, hi, mach))
+		return hi;
+	for (i = 0; i < 30; i++) {
+		double m = 0.5 * (lo + hi);
+		if (tab(p->c_lift, m, mach) < cl)
+			lo = m;
+		else
+			hi = m;
+	}
+	return 0.5 * (lo + hi);
+}
+
+/* the reference profile (I-loads) at a range to go: altitude, its slope dh/dR, energy height; linear beyond the ends */
+static void ref_at(const SpParams *p, double R, double *h, double *dhdr, double *e)
+{
+	int k = 0;
+	double f;
+	while (k < SP_N_REF - 2 && R > p->ref_r[k + 1])
+		k++;
+	f = (R - p->ref_r[k]) / (p->ref_r[k + 1] - p->ref_r[k]);
+	*dhdr = (p->ref_h[k + 1] - p->ref_h[k]) / (p->ref_r[k + 1] - p->ref_r[k]);
+	*h = p->ref_h[k] + f * (p->ref_h[k + 1] - p->ref_h[k]);
+	*e = p->ref_e[k] + f * (p->ref_e[k + 1] - p->ref_e[k]);
+}
+
+/* HAC geometry for a side: the tangent point from (x, y), and the range to go along tangent + arc + final leg.
+ * Runway frame x along the runway, y right; course chi = atan2(vy, vx); side +1 = centre right of the centreline,
+ * flown as a right turn (chi increasing), exiting at (x_hx, 0) on course 0. */
+static double hac_range(const SpParams *p, double side, double x, double y, double *tx, double *ty, double *arc)
+{
+	double cx = p->x_hx, cy = side * p->r_hac, dx = x - cx, dy = y - cy, d = hypot(dx, dy), R = p->r_hac;
+	double b = atan2(dy, dx), a, best = 1e30, l = 0.0;
+	int k;
+	*tx = x;
+	*ty = y;
+	*arc = 0.0;
+	if (d <= R * 1.0001) {            /* inside the circle: treat as on it */
+		double chi = b + side * 0.5 * PI;
+		*arc = fmod(fmod(-side * chi, 2 * PI) + 2 * PI, 2 * PI);
+		return R * *arc - p->x_hx;
+	}
+	a = acos(R / d);
+	for (k = -1; k <= 1; k += 2) {
+		double px = cx + R * cos(b + k * a), py = cy + R * sin(b + k * a);
+		double chi = atan2(py - y, px - x);                  /* course from the vehicle to that point */
+		double chi_c = atan2(py - cy, px - cx) + side * 0.5 * PI;   /* course of the circle there, in the turn sense */
+		if (fabs(wrap(chi - chi_c)) < 0.1) {
+			double ar = fmod(fmod(-side * chi, 2 * PI) + 2 * PI, 2 * PI);
+			double len = hypot(px - x, py - y) + R * ar - p->x_hx;
+			if (len < best) {
+				best = len;
+				*tx = px;
+				*ty = py;
+				*arc = ar;
+				l = len;
+			}
+		}
+	}
+	return l;
 }
 
 void SP_Sizes(int *out)
@@ -84,11 +173,43 @@ void SP_Defaults(SpParams *p)
 	p->k_th = 2.5;
 	p->k_wind = 1.0;
 	p->k_dc = 1.0;
-	p->cl_beta = -0.0079 / D2R;
-	p->cn_beta = 0.0030 / D2R;
 	p->k_nws = 0.5;
 	p->h_decrab = 10.0;
 	p->beta_max = 3.0 * D2R;
+	/* TAEM */
+	p->taem = 0.0;
+	p->r_hac = 4000.0;
+	p->x_hx = -9000.0;
+	p->hac_side = 0.0;
+	p->phi_taem = 45.0 * D2R;
+	p->k_chi = 1.5;
+	p->k_rad = 0.0004;
+	p->k_radd = 0.012;
+	p->k_hh = 0.08;
+	p->hdot_lim = 40.0;
+	p->k_gt = 0.8;
+	p->n_max = 2.5;
+	p->k_al = 2.0;
+	p->alpha_hi = 22.0 * D2R;
+	p->alpha_lo_sub = 3.0 * D2R;
+	p->alpha_lo_sup = 14.0 * D2R;
+	p->qbar_lo = 3000.0;
+	p->qbar_hi = 10000.0;
+	p->k_qb = 0.01;
+	p->m_trim = 1.3;
+	p->de_trim = 0.0;
+	p->k_sbt = 0.5;
+	p->sb_nom = 15.0;
+	p->k_sbe = 0.02;
+	p->de_sturn = 1500.0;
+	p->de_sturn_off = 400.0;
+	p->phi_sturn = 35.0 * D2R;
+	p->de_low = 2500.0;
+	p->t_lead_hac = 2.0;
+	p->k_rg = 3.0;
+	p->p_taem = 10.0 * D2R;
+	p->g_max = 3.0;
+	p->tau_wind = 10.0;
 }
 
 void SP_Init(SpState *s)
@@ -201,22 +322,30 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 	double pr = in->w[0], q = in->w[1], r = in->w[2];
 	double gam = atan2(hdot, vg), h_mg, hr, href = 0.0, gref = 0.0, dg = 0.0, hdot_cmd = 0.0, gam_cmd = 0.0, q_cmd = 0.0;
 	double de, da = 0.0, dr = 0.0, ddf = 0.0, phi_cmd = 0.0, sb_t, brake = 0.0, steer = 0.0;
-	int airborne;
+	double M = in->mach, chi = atan2(vy, vx), rtg = 0.0, e_ref = 0.0, e_err = 0.0, alpha_cmd = 0.0, n_cmd = 0.0, arc = 0.0;
+	double s_thr = 1e30, s_off = 0.0;
+	int airborne, taem;
 
 	if (!s->init) {
-		/* the outer glideslope is designed as a path through the air (gam_ogs). Over the ground it must be steeper in a
-		 * headwind (the Shuttle chose between glideslopes for the same reason): tan g1 = tan gam_ogs * Vh / (Vh - hw) */
-		double vh = sqrt(fmax(in->vtas * in->vtas - in->vel[2] * in->vel[2], 1.0));
-		double gs = hypot(in->vel[0], in->vel[1]);
-		double hw = clampd(vh - gs, -0.3 * vh, 0.3 * vh);
-		s->g1 = atan(tan(p->gam_ogs) * vh / (vh - hw));
-		geometry(s, p);
-		s->mode = SP_OGS;
+		s->mode = p->taem > 0.5 ? SP_ACQ : SP_OGS;
 		s->t_prev = in->t;
 		s->t_mode = in->t;
-		s->sb = p->sb_min;
-		s->sb_i = p->sb_min;
+		s->sb = p->taem > 0.5 ? p->sb0 : p->sb_min;
+		s->sb_i = s->sb;
 		s->de_i = p->de0;
+		if (s->mode == SP_ACQ) {
+			/* choose the side of the HAC: the one whose range to go best matches the energy on board */
+			double tx, ty, arc0, e = h + in->vtas * in->vtas / (2.0 * G0), r_e;
+			int k = 0;
+			while (k < SP_N_REF - 2 && e > p->ref_e[k + 1])
+				k++;
+			r_e = p->ref_r[k] + (e - p->ref_e[k]) / (p->ref_e[k + 1] - p->ref_e[k]) * (p->ref_r[k + 1] - p->ref_r[k]);
+			if (p->hac_side != 0.0)
+				s->side = p->hac_side > 0 ? 1.0 : -1.0;
+			else
+				s->side = fabs(hac_range(p, 1.0, x, y, &tx, &ty, &arc0) - r_e) <= fabs(hac_range(p, -1.0, x, y, &tx, &ty, &arc0) - r_e)
+				        ? 1.0 : -1.0;
+		}
 		s->init = 1;
 	}
 	dt = in->t - s->t_prev;
@@ -228,9 +357,70 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 	hr = in->h_radar >= 0.0 ? in->h_radar : h;
 	h_mg = hr + p->xg_b * sin(th) - p->zg_b * cos(th) * cos(ph);
 
+	/* ---------------- TAEM: range to go and energy against the reference ---------------- */
+	if (s->mode < SP_OGS) {
+		/* The reference was computed in still air; what the energy buys is range through the AIR. Estimate the wind
+		 * (ground velocity minus air velocity) and stretch each leg by airspeed / ground speed along it: the leg to the
+		 * HAC by the wind along it, the final leg by the wind along the runway (the turn roughly averages out). */
+		double hh, dh, vh = sqrt(fmax(v * v - hdot * hdot, 1.0)), tan_len, fac_t = 1.0, fac_f, ux, uy;
+		/* air velocity: body axes from alpha and beta, rotated into the runway frame by the attitude (in a steep bank at
+		 * high alpha the velocity is far from the nose's heading) */
+		double ca = cos(a), sa = sin(a), cb = cos(in->beta), sbt = sin(in->beta);
+		double ub = v * ca * cb, vb = v * sbt, wb = v * sa * cb;
+		double cf = cos(ph), sf = sin(ph), ct = cos(th), st = sin(th), cp = cos(in->psi), sp = sin(in->psi);
+		double ax = ct * cp * ub + (sf * st * cp - cf * sp) * vb + (cf * st * cp + sf * sp) * wb;
+		double ay = ct * sp * ub + (sf * st * sp + cf * cp) * vb + (cf * st * sp - sf * cp) * wb;
+		double wx = vx - ax, wy = vy - ay, kf = clampd(dt / p->tau_wind, 0.0, 1.0);
+		if (in->t - s->t_mode < 1e-9 && s->mode == SP_ACQ && s->wind[0] == 0.0 && s->wind[1] == 0.0) {
+			s->wind[0] = wx;
+			s->wind[1] = wy;
+		}
+		s->wind[0] += kf * (wx - s->wind[0]);
+		s->wind[1] += kf * (wy - s->wind[1]);
+		fac_f = clampd(vh / (vh + s->wind[0]), 0.7, 1.6);    /* headwind along the runway = -wind x */
+		if (s->mode == SP_HAC) {
+			double dx = x - p->x_hx, dy = y - s->side * p->r_hac;
+			double chi_c = atan2(dy, dx) + s->side * 0.5 * PI;
+			arc = fmod(fmod(-s->side * chi_c, 2 * PI) + 2 * PI, 2 * PI);
+			tan_len = 0.0;
+		} else {
+			double r0 = hac_range(p, s->side, x, y, &s->tx, &s->ty, &arc);
+			tan_len = fmax(r0 - p->r_hac * arc + p->x_hx, 0.0);
+			if (tan_len > 1.0) {
+				ux = (s->tx - x) / tan_len;
+				uy = (s->ty - y) / tan_len;
+				fac_t = clampd(vh / (vh - (-(s->wind[0] * ux + s->wind[1] * uy))), 0.7, 1.6);
+			}
+		}
+		rtg = tan_len * fac_t + p->r_hac * arc - p->x_hx * fac_f;   /* range to go through the air [m] */
+		ref_at(p, rtg, &hh, &dh, &e_ref);
+		e_err = h + v * v / (2.0 * G0) - e_ref;
+		/* thresholds grow with the range to go: far out there is time to correct by the altitude profile alone (the
+		 * Shuttle's S-turn and low-energy limits widened with range too) */
+		{
+			double scale = fmax(1.0, rtg / 40000.0);
+			s_thr = p->de_sturn * scale;
+			s_off = p->de_sturn_off * scale;
+			if (e_err < -p->de_low * scale)
+				s->low_e = 1;
+			else if (e_err > -0.5 * p->de_low * scale)
+				s->low_e = 0;
+		}
+	}
+
 	/* ---------------- mode logic ---------------- */
 	{
 		int m = s->mode;
+		if (m == SP_ACQ && e_err > s_thr && rtg > 2.0 * (p->r_hac * 2.0 * PI - p->x_hx)) {
+			m = SP_STURN;              /* too much energy for the range left: turn away from the HAC to lengthen the path */
+			s->sturn_dir = -s->side;
+		}
+		if (m == SP_STURN && e_err < s_off)
+			m = SP_ACQ;
+		if ((m == SP_ACQ || m == SP_STURN) && hypot(s->tx - x, s->ty - y) < vg * p->t_lead_hac)
+			m = SP_HAC;
+		if (m == SP_HAC && s->mode == SP_HAC && (arc < 0.03 || (arc > 2.0 * PI - 0.3 && in->t - s->t_mode > 5.0)))
+			m = SP_OGS;                /* lined up: the approach and landing take over */
 		if (m == SP_OGS && x >= s->x_pf0)
 			m = SP_PREFLARE;
 		if (m == SP_PREFLARE && x >= s->x_pf1)
@@ -253,10 +443,46 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 				s->tau_f = clampd(h_mg / fmax(-hdot - p->hdot_td, 0.3), 1.0, 2.0 * p->tau_flare);
 		}
 	}
+	if (s->mode >= SP_OGS && !s->ogs_ready) {
+		/* the outer glideslope is designed as a path through the air (gam_ogs). Over the ground it must be steeper in a
+		 * headwind (the Shuttle chose between glideslopes for the same reason): tan g1 = tan gam_ogs * Vh / (Vh - hw) */
+		double vh = sqrt(fmax(in->vtas * in->vtas - in->vel[2] * in->vel[2], 1.0));
+		double gs = hypot(in->vel[0], in->vel[1]);
+		double hw = clampd(vh - gs, -0.3 * vh, 0.3 * vh);
+		s->g1 = atan(tan(p->gam_ogs) * vh / (vh - hw));
+		geometry(s, p);
+		s->sb_i = clampd(s->sb, p->sb_min, p->sb_max);
+		s->ogs_ready = 1;
+	}
 	airborne = s->mode <= SP_FLARE;
+	taem = s->mode < SP_OGS;
 
 	/* ---------------- vertical guidance -> pitch-rate command ---------------- */
-	if (s->mode == SP_OGS || s->mode == SP_PREFLARE || s->mode == SP_IGS || s->mode == SP_FLARE) {
+	if (taem) {
+		/* follow the reference altitude for the range to go; the lift the path needs gives the angle of attack */
+		double dhdr, ee, ga, ga_cmd, gdot, n, cl, a_lo, f;
+		ref_at(p, rtg, &href, &dhdr, &ee);
+		hdot_cmd = -vg * dhdr + clampd(p->k_hh * (href - h), -p->hdot_lim, p->hdot_lim);
+		if (in->qbar > p->qbar_hi)          /* too fast for the structure or the heating: climb a little */
+			hdot_cmd += p->k_qb * (in->qbar - p->qbar_hi);
+		if (in->qbar < p->qbar_lo)          /* too slow for control authority: dive a little */
+			hdot_cmd -= p->k_qb * (p->qbar_lo - in->qbar);
+		ga = asin(clampd(hdot / v, -1.0, 1.0));
+		ga_cmd = asin(clampd(hdot_cmd / v, -0.9, 0.9));
+		gam_cmd = ga_cmd;
+		gdot = p->k_gt * (ga_cmd - ga);
+		n = clampd((cos(ga) + v * gdot / G0) / fmax(cos(ph), 0.3), 0.0, p->n_max);
+		cl = n * p->mass * G0 / (qb * p->sref);
+		alpha_cmd = s->low_e ? tab1m(p->alpha_mld, M) : alpha_for_cl(p, cl, M);
+		/* above Mach ~2 the vehicle is directionally stable only at high alpha (13.5): a floor that rises with Mach */
+		f = clampd((M - 1.2) / (2.5 - 1.2), 0.0, 1.0);
+		a_lo = p->alpha_lo_sub + (p->alpha_lo_sup - p->alpha_lo_sub) * f;
+		alpha_cmd = clampd(alpha_cmd, a_lo, p->alpha_hi);
+		n_cmd = qb * p->sref * tab(p->c_lift, alpha_cmd, M) / (p->mass * G0);
+		/* pitch rate that turns the path at the commanded lift, plus the alpha error */
+		q_cmd = G0 / v * (n_cmd - cos(ga) * cos(ph)) + p->k_al * (alpha_cmd - a);
+		q_cmd = clampd(q_cmd, -p->q_max, p->q_max);
+	} else if (s->mode == SP_OGS || s->mode == SP_PREFLARE || s->mode == SP_IGS || s->mode == SP_FLARE) {
 		double gdot;   /* commanded rate of change of the flight-path angle [rad/s] */
 		if (s->mode != SP_FLARE) {
 			SP_Profile(s, p, x, &href, &gref, &dg);
@@ -284,7 +510,7 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 	} else if (s->mode == SP_DEROTATE) {
 		q_cmd = -p->derot_rate;
 	}
-	if (airborne) {
+	if (airborne && !taem) {
 		q_cmd += G0 / v * sin(ph) * tan(ph) * cos(gam);   /* extra pitch rate to hold the path in a bank */
 		q_cmd = clampd(q_cmd, -p->q_max, p->q_max);
 		if (th + 0.5 * q_cmd > p->theta_max)
@@ -295,7 +521,7 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 	if (s->mode == SP_ROLLOUT || s->mode == SP_STOPPED) {
 		de = p->elev_rollout;
 	} else {
-		double G = p->iyy / (qb * p->sref * p->cref * tab(p->cm_de, a));   /* deg per rad/s^2 */
+		double G = fmax(p->iyy / (qb * p->sref * p->cref * tab(p->cm_de, a, M)), -p->g_max);   /* deg per rad/s^2 (< 0) */
 		double e = q_cmd - q;
 		de = s->de_i + G * p->k_q * e;
 		if (fabs(de) < 30.0)
@@ -307,7 +533,14 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 	{
 		double veas = sqrt(2.0 * in->qbar / RHO0);
 		out->v_eas = veas;
-		if (s->mode == SP_OGS) {
+		if (taem && M > p->m_trim) {
+			/* supersonic: the body flaps trim pitch (13.5): open them while the elevons sit trailing-edge down, close them
+			 * while they sit up, so the elevons keep their range for roll */
+			sb_t = clampd(s->sb + p->k_sbt * (s->de_i - p->de_trim), 0.0, 25.0);
+		} else if (taem) {
+			/* subsonic: the speedbrake is the energy control */
+			sb_t = s->low_e ? 0.0 : clampd(p->sb_nom + p->k_sbe * e_err, 0.0, p->sb_max);
+		} else if (s->mode == SP_OGS) {
 			/* wind additive: a headwind costs ground covered and steepens the path through the air, and the flare
 			 * bleeds speed for longer; fly faster by the headwind (airspeed minus ground speed) */
 			double hw = fmax(sqrt(fmax(in->vtas * in->vtas - hdot * hdot, 0.0)) - vg, 0.0);   /* horizontal airspeed - ground speed */
@@ -334,7 +567,27 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 			pdot = p->k_p * (clampd(p->k_phi * (0.0 - ph), -p->p_max, p->p_max) - pr);
 			/* the wing still carries most of the weight, so the tyres hold little side force: steer for the centreline
 			 * with the rudder now, as in the rollout, not just hold the heading */
-			rdot = p->k_r * (clampd(-(p->k_ys * y + p->k_yds * vy) - p->k_psis * in->psi, -0.1, 0.1) - r);
+			rdot = p->k_rg * (clampd(-(p->k_ys * y + p->k_yds * vy) - p->k_psis * in->psi, -0.1, 0.1) - r);
+		} else if (taem) {
+			double pc, rc;
+			if (s->mode == SP_HAC) {
+				/* around the circle: the bank for the radius at this ground speed, plus radial error and rate */
+				double dx = x - p->x_hx, dy = y - s->side * p->r_hac, d = fmax(hypot(dx, dy), 1.0);
+				double rr = (dx * vx + dy * vy) / d;
+				phi_cmd = s->side * (atan(vg * vg / (G0 * p->r_hac)) + p->k_rad * (d - p->r_hac) + p->k_radd * rr);
+			} else {
+				double chi_t = atan2(s->ty - y, s->tx - x);
+				if (s->mode == SP_STURN)   /* fly 80 deg off the direct course, away from the HAC turn */
+					chi_t += s->sturn_dir * 80.0 * D2R;
+				phi_cmd = p->k_chi * wrap(chi_t - chi);
+			}
+			phi_cmd = clampd(phi_cmd, -p->phi_taem, p->phi_taem);
+			pc = clampd(p->k_phi * (phi_cmd - ph), -p->p_taem, p->p_taem);
+			pdot = p->k_p * (pc - pr);
+			/* coordinated: the turn rate of the bank, and roll about the velocity vector, not the body axis (at 15-20 deg
+			 * of alpha a body-axis roll turns angle of attack into sideslip) */
+			rc = G0 * sin(ph) * cos(th) / v + pr * tan(a);
+			rdot = p->k_r * (rc - r) + p->k_beta * in->beta;
 		} else if (airborne) {
 			double lim = (h < p->h_low || s->mode == SP_FLARE) ? p->phi_max_low : p->phi_max;
 			if (s->mode == SP_FLARE)   /* nearly wings level at the touchdown: 2 deg + 1 deg per metre of gear height */
@@ -356,7 +609,7 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 			double rc = clampd(-(p->k_ys * y + p->k_yds * vy) - p->k_psis * in->psi, -0.1, 0.1);   /* <= ~6 deg/s */
 			double wb = 0.82;                      /* wheelbase [m] */
 			pdot = p->k_p * (p->k_phi * (0.0 - ph) - pr);
-			rdot = p->k_r * (rc - r);
+			rdot = p->k_rg * (rc - r);
 			/* kinematic steer angle for the yaw rate, plus a gain: tyre slip and the crosswind's side force need more */
 			{
 				/* the main wheels are only 0.6 m apart under a CG 0.4 m up: the vehicle tips over near 0.7 g sideways.
@@ -371,8 +624,11 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 		if (airborne || s->mode == SP_DEROTATE) {
 			/* the airframe makes its own moments from sideslip (rolling away from it, yawing into it); in a crosswind
 			 * decrab or a sideslipping landing these are large, so cancel them rather than leave it to the loops */
-			c[0] -= p->cl_beta * in->beta;
-			c[1] -= p->cn_beta * in->beta;
+			c[0] -= tab(p->cl_b, a, M) * in->beta;
+			/* the yawing part only in the air: on the main wheels the tyres hold the weathervane moment, and cancelling
+			 * it as well sets the rudder against the tyres (a ground loop after a bounce) */
+			if (airborne)
+				c[1] -= tab(p->cn_b, a, M) * in->beta;
 		}
 		if (!airborne) {
 			/* on the runway the aerodynamic surfaces fade out with the dynamic pressure */
@@ -380,20 +636,22 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 			c[0] *= fade;
 			c[1] *= fade;
 		}
-		B[0][0] = tab(p->cl_da, a); B[0][1] = tab(p->cl_dr, a); B[0][2] = tab(p->cl_ddf, a);
-		B[1][0] = tab(p->cn_da, a); B[1][1] = tab(p->cn_dr, a); B[1][2] = tab(p->cn_ddf, a);
+		B[0][0] = tab(p->cl_da, a, M); B[0][1] = tab(p->cl_dr, a, M); B[0][2] = tab(p->cl_ddf, a, M);
+		B[1][0] = tab(p->cn_da, a, M); B[1][1] = tab(p->cn_dr, a, M); B[1][2] = tab(p->cn_ddf, a, M);
 		hi[0] = fmax(30.0 - fabs(de), 0.0); lo[0] = -hi[0];
 		hi[1] = 30.0; lo[1] = -30.0;
 		hi[2] = 2.0 * fmin(s->sb, 30.0 - s->sb); lo[2] = -hi[2];
-		/* roll has priority: if the demand cannot be met, give up yaw first (halving it), never roll */
+		/* if the demand cannot be met, something must give. Near the ground roll has priority (bank keeps the vehicle
+		 * over the runway): give up yaw first. In TAEM yaw has priority: at high alpha an unmet yaw demand becomes
+		 * sideslip, and the dihedral effect turns sideslip into a roll larger than anything the surfaces can make */
 		{
-			double cy = c[1];
-			int k;
+			int k, give = taem ? 0 : 1;
+			double c0 = c[give];
 			for (k = 0; k < 4; k++) {
 				out->alloc_sat = allocate(B, c, w, lo, hi, u);
 				if (!out->alloc_sat)
 					break;
-				c[1] = cy * (k < 2 ? 0.5 / (k + 1) : 0.0);
+				c[give] = c0 * (k < 2 ? 0.5 / (k + 1) : 0.0);
 			}
 		}
 		da = u[0];
@@ -441,4 +699,10 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 	out->ddf = ddf;
 	out->sb = s->sb;
 	out->h_mg = h_mg;
+	out->rtg = rtg;
+	out->e_ref = e_ref;
+	out->e_err = e_err;
+	out->alpha_cmd = alpha_cmd;
+	out->n_cmd = n_cmd;
+	out->side = s->side;
 }
