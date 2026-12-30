@@ -41,12 +41,12 @@ _G = ["gam_ogs", "x_ogs", "gam_igs", "x_igs", "r_pf", "v_ref", "k_wind", "tau_fl
       "derot_rate", "elev_rollout", "decel", "k_brake", "ki_brake", "k_ys", "k_yds", "k_psis", "k_rg", "k_nws", "qbar_min", "tau_rdot"]
 _TA = ["r_hac", "x_hx", "hac_side", "phi_taem", "k_chi", "k_rad", "k_radd", "k_hh", "hdot_lim", "k_gt", "n_max", "k_al", "alpha_hi",
        "alpha_lo", "qbar_lo", "qbar_hi", "k_qb", "sb_nom", "k_sbe", "de_sturn", "de_sturn_off", "de_low", "t_lead_hac", "sb0", "p_taem",
-       "tau_wind", "dn_max", "q_taem", "x_mep", "f_mep", "de_mep", "r_mep"]
+       "tau_wind", "dn_max", "q_taem", "x_mep", "f_mep", "de_mep", "r_mep", "k_p_sup"]
 
 
 class Params(ctypes.Structure):
 	_fields_ = ([(n, D) for n in _P] + [(n, (D * N_A) * N_M) for n in _T] + [(n, D) for n in _G] + [("taem", D)] +
-	            [(n, D * N_REF) for n in ("ref_r", "ref_h", "ref_e")] + [(n, D) for n in _TA] + [("alpha_mld", D * N_M)])
+	            [(n, D * N_REF) for n in ("ref_r", "ref_h", "ref_e")] + [(n, D) for n in _TA] + [("m_kp", D * 2), ("alpha_mld", D * N_M)])
 
 
 def onboard_tables(V, T=None):
@@ -171,17 +171,17 @@ class EntryCommands(ctypes.Structure):
 
 
 _EV = ["v_tab", "alpha_tab", "ld_tab", "cd_tab", "de_trim", "cm_de", "cl_da", "cn_da", "cn_dr"]
-_EG = ["sig0", "d_c", "v_tr", "v_end", "h_end", "qbar_T", "q_max", "k_sg", "r_nose", "n_max", "h_scale", "wn", "zeta", "d_pre", "hdot_pre", "k_lo", "k_hi",
+_EG = ["sig0", "d_c", "v_tr", "v_end", "h_end", "qbar_T", "q_max", "k_sg", "r_nose", "n_max", "h_scale", "wn", "wn_tr", "zeta", "d_pre", "hdot_pre", "k_lo", "k_hi",
        "sig_max", "db_hi", "db_lo", "v_db_hi", "v_db_lo", "dt_guid", "alpha_rate", "qbar_max", "g_min", "tr_lo", "tr_hi", "ki_drag", "i_drag_max",
        "h_pre", "k_sig", "sigdot_max", "k_alpha", "ki_alpha", "k_beta"]
 
 
 class EntryParams(ctypes.Structure):
 	_fields_ = ([(n, D) for n in ("mass", "ixx", "iyy", "izz", "sref", "bref", "cref", "jet_f")] + [("jet_m", (D * 3) * WE_N_JET)] +
-	            [(n, D) for n in ("rw_lat", "rw_lon", "rw_hdg", "x_hx", "r_taem")] + [(n, D * WE_N_V) for n in _EV] +
+	            [(n, D) for n in ("rw_lat", "rw_lon", "rw_hdg", "x_hx", "r_taem", "r_hac")] + [(n, D * WE_N_V) for n in _EV] +
 	            [("a_tab", D * WE_N_A), ("c_drag", D * WE_N_A), ("bf_trim", D)] + [(n, D) for n in _EG] +
 	            [("k_w", D * 3), ("q_roll", D * 2), ("q_pitch", D * 2)] + [(n, D) for n in ("db_rate", "t_min_on", "da_max", "ki_w", "tau_i_max", "f_ay")] +
-	            [("v_rud", D * 2), ("dr_max", D), ("sb_nom", D), ("v_sb", D * 2), ("grp", (I * 4) * 6)])
+	            [("sigdot_lo", D), ("v_sig", D * 2), ("v_rud", D * 2), ("dr_max", D), ("sb_nom", D), ("v_sb", D * 2), ("grp", (I * 4) * 6)])
 
 
 def entry_tables(V, T=None, cg=None, bf=-20.0):

@@ -133,6 +133,9 @@ void WR_Defaults(WrParams *p)
 	p->f_mep = 0.1;                    /* the max-L/D glide gains ~20 % of the reference's loss; count on half of it */
 	p->de_mep = 300.0;
 	p->r_mep = 60000.0;
+	p->k_p_sup = 7.0;
+	p->m_kp[0] = 2.0;
+	p->m_kp[1] = 2.4;
 	p->hac_side = 0.0;
 	p->phi_taem = 45.0 * D2R;
 	p->k_chi = 1.5;
@@ -616,7 +619,12 @@ void WR_Step(WrState *s, const WrParams *p, const WrSensors *in, WrCommands *out
 			}
 			phi_cmd = clampd(phi_cmd, -p->phi_taem, p->phi_taem);
 			p_cmd = clampd(p->k_phi * (phi_cmd - ph), -p->p_taem, p->p_taem);
-			psd = p->k_p * (p_cmd - ps);
+			/* the roll-rate gain, lower above Mach 2.4 where the ailerons are weak: roll phase margin 41 -> 50 deg at
+			 * Mach 2.5 (chapter 26: the entry hands over rolling to acquire the HAC; TAEM's own start never did) */
+			{
+				double kp = p->k_p + (p->k_p_sup - p->k_p) * clampd((M - p->m_kp[0]) / (p->m_kp[1] - p->m_kp[0]), 0.0, 1.0);
+				psd = kp * (p_cmd - ps);
+			}
 			r_cmd = G0 * sin(ph) * cos(th) / v;
 			rsd = p->k_r * (r_cmd - rs) + p->k_beta * in->beta;
 		} else if (airborne) {

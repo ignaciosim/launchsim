@@ -17,6 +17,7 @@ Columns (all SI, angles in radians, attitude as JSBSim's Euler angles of the bod
               [stage 1, stage 2, kick stage], kN)
   spaceplane: wfl, wfr, bful, bfur, bfll, bflr, rud (deg), gear (0 up .. 1 down), wow (any wheel on the ground),
               jets (reaction jets firing)
+  waverider:  ell, elr, bf, rul, rur (deg), gear, wow, jets (as the spaceplane's)
 
 The file is a NumPy .npz (float32 columns, plus "kind"): small, and readable from any language with a .npy reader.
 """
@@ -29,7 +30,9 @@ COMMON = ["t", "lat", "lon", "h", "agl", "phi", "theta", "psi", "alpha", "beta",
 KINDS = {
 	"launcher": ["cg", "s1", "s2", "fairing", "thr0", "thr1", "thr2"],
 	"spaceplane": ["wfl", "wfr", "bful", "bfur", "bfll", "bflr", "rud", "gear", "wow", "jets"],
+	"waverider": ["ell", "elr", "bf", "rul", "rur", "gear", "wow", "jets"],
 }
+SURF = {"spaceplane": ("wfl", "wfr", "bful", "bfur", "bfll", "bflr", "rud"), "waverider": ("ell", "elr", "bf", "rul", "rur")}
 
 
 class Recorder:
@@ -74,14 +77,17 @@ class Recorder:
 			row += [f["propulsion/engine[%d]/thrust-lbs" % i] * 4.4482216 / 1e3 for i in (0, 1, 2)]
 		else:
 			if self._jets is None:
-				import spaceplane as sp
+				if self._kind == "waverider":
+					import wr_vehicle as sp
+				else:
+					import spaceplane as sp
 				self._jets = ["external_reactions/rcs_%s/magnitude" % n.replace("-", "") for n, _, _ in sp.RCS_JETS]
 				self._wow = []
 				i = 0
 				while i < 8 and f.get_property_manager().hasNode("gear/unit[%d]/WOW" % i):
 					self._wow.append("gear/unit[%d]/WOW" % i)
 					i += 1
-			row += [f["fcs/%s-pos-deg" % n] for n in ("wfl", "wfr", "bful", "bfur", "bfll", "bflr", "rud")]
+			row += [f["fcs/%s-pos-deg" % n] for n in SURF[self._kind]]
 			row += [f["gear/gear-pos-norm"], float(any(f[w] > 0 for w in self._wow)), float(sum(1 for j in self._jets if f[j] > 0))]
 		self._rows.append(row)
 

@@ -3,6 +3,7 @@
 #include <string.h>
 #include "wr_ent.h"
 #include "ent_common.h"
+#include "taem_geo.h"
 
 #define PI 3.14159265358979323846
 #define D2R (PI / 180.0)
@@ -108,7 +109,8 @@ void WE_Defaults(WeParams *p)
 	memset(p, 0, sizeof(*p));
 	p->jet_f = 5.0;
 	p->x_hx = -10000.0;          /* the TAEM software's HAC exit */
-	p->r_taem = 120e3;           /* the TAEM reference starts ~138 km from the threshold along its path */
+	p->r_taem = 137.9e3;         /* the TAEM reference's start: range to go via the HAC (set from wr_alg's reference) */
+	p->r_hac = 4000.0;           /* the TAEM software's HAC radius */
 	p->bf_trim = -20.0;          /* the body flap trims nose up at every Mach and alpha of the entry (chapter 26) */
 	p->sig0 = 40.0 * D2R;
 	p->d_c = 6.0;
@@ -129,6 +131,7 @@ void WE_Defaults(WeParams *p)
 	p->h_pre = 100e3;
 	p->h_scale = 7200.0;
 	p->wn = 0.04;
+	p->wn_tr = 0.08;
 	p->zeta = 0.7;
 	p->d_pre = 0.5;
 	p->hdot_pre = -20.0;
@@ -136,17 +139,24 @@ void WE_Defaults(WeParams *p)
 	p->k_hi = 3.0;
 	p->sig_max = 80.0 * D2R;
 	p->db_hi = 10.0 * D2R;
-	p->db_lo = 17.5 * D2R;
+	p->db_lo = 10.0 * D2R;
 	p->v_db_hi = 5000.0;
-	p->v_db_lo = 1000.0;
+	p->v_db_lo = 760.0;
 	p->dt_guid = 1.0;
 	p->alpha_rate = 0.5 * D2R;
 	p->k_sig = 0.5;
 	p->sigdot_max = 5.0 * D2R;
+	p->sigdot_lo = 15.0 * D2R;
+	p->v_sig[0] = 1500.0;
+	p->v_sig[1] = 3000.0;
 	p->k_alpha = 0.5;
 	p->ki_alpha = 0.05;
 	p->k_beta = 0.5;
-	p->k_w[0] = p->k_w[1] = p->k_w[2] = 1.0;
+	/* rate-loop bandwidths [rad/s] (roll, pitch, yaw): the yaw loop is what damps the airframe's Dutch roll (open loop
+	 * undamped above Mach 4); 3 rad/s gives it ~0.3, and roll at 2 keeps the roll loop's margins (chapter 26) */
+	p->k_w[0] = 2.0;
+	p->k_w[1] = 1.0;
+	p->k_w[2] = 3.0;
 	p->q_roll[0] = 300.0;
 	p->q_roll[1] = 1000.0;
 	p->q_pitch[0] = 300.0;
@@ -213,7 +223,17 @@ void WE_Step(WeState *s, const WeParams *p, const WeSensors *in, WeCommands *out
 	qbar = in->h > p->h_pre ? 0.0 : p->mass * fmax(drag, 0.0) / (p->sref * cd);
 	heat = p->k_sg * sqrt(2.0 * qbar / (V * V) / p->r_nose) * V * V * V;
 	EC_Target(in->lat, in->lon, p->rw_lat, p->rw_lon, p->rw_hdg, p->x_hx, &d, &az);
-	range = d - p->r_taem;
+	/* range to go as the TAEM software measures it: around the shorter heading-alignment circle, the vehicle placed in
+	 * the runway frame at its true distance and bearing from the HAC exit; the entry ends where that equals the TAEM
+	 * reference's start (r_taem), so the hand-over arrives on the TAEM reference's energy */
+	{
+		double lat_t = p->rw_lat + p->x_hx * cos(p->rw_hdg) / RE, lon_t = p->rw_lon + p->x_hx * sin(p->rw_hdg) / (RE * cos(p->rw_lat));
+		double dl = in->lon - lon_t, tx, ty, arc;
+		double bk = atan2(sin(dl) * cos(in->lat), cos(lat_t) * sin(in->lat) - sin(lat_t) * cos(in->lat) * cos(dl)) - p->rw_hdg;
+		double x = p->x_hx + d * cos(bk), y = d * sin(bk);
+		double r1 = TG_HacRange(p->x_hx, p->r_hac, 1.0, x, y, &tx, &ty, &arc), r2 = TG_HacRange(p->x_hx, p->r_hac, -1.0, x, y, &tx, &ty, &arc);
+		range = fmin(r1, r2) - p->r_taem;
+	}
 	dpsi = wrap(az - chi);
 
 	if (!s->init) {
@@ -250,8 +270,11 @@ void WE_Step(WeState *s, const WeParams *p, const WeSensors *in, WeCommands *out
 				dr = d_ref_k(p, V, s->k, vrot);
 				dddv = (d_ref_k(p, V + 5.0, s->k, vrot) - d_ref_k(p, V - 5.0, s->k, vrot)) / 10.0;
 			} else {
-				dr = clampd(d_trans(p, V, in->h, fmax(range, 1e3)), p->tr_lo * d_taem(p), p->tr_hi * d_taem(p));
-				dddv = (dr - d_taem(p)) / (e_spec(V, in->h) - e_spec(p->v_end, p->h_end) + 1.0) * V;
+				double dfree = d_trans(p, V, in->h, fmax(range, 1e3));
+				dr = clampd(dfree, p->tr_lo * d_taem(p), p->tr_hi * d_taem(p));
+				/* the slope of the energy-linear profile; flat while the reference is held at a bound (the profile's
+				 * slope, (D - D_T)/(E - E_T), would otherwise grow without limit as the energy runs out) */
+				dddv = dr != dfree ? 0.0 : (dr - d_taem(p)) / (e_spec(V, in->h) - e_spec(p->v_end, p->h_end) + 1.0) * V;
 			}
 			s->d_ref = dr;
 			/* the sink rate that keeps the drag on its reference: D = rho V^2 S CD / 2m with rho ~ exp(-h/H) gives
@@ -263,8 +286,11 @@ void WE_Step(WeState *s, const WeParams *p, const WeSensors *in, WeCommands *out
 				s->hdot_ref = clampd(-p->h_scale * (dddv * vdot / dr - 2.0 * vdot / V - dcdv * vdot / cdv), -200.0, 50.0);
 			}
 			s->i_drag = clampd(s->i_drag + (drag - dr) / dr * dg, -p->i_drag_max, p->i_drag_max);
-			ldc = geff / dm + p->wn * p->wn * p->h_scale / (dm * dm) * (drag - dr) - 2.0 * p->zeta * p->wn / dm * (hdot - s->hdot_ref)
+			{
+			double wn = s->mode == WE_TRANS ? p->wn_tr : p->wn;   /* the transition is shorter than the glide's drag-loop period */
+			ldc = geff / dm + wn * wn * p->h_scale / (dm * dm) * (drag - dr) - 2.0 * p->zeta * wn / dm * (hdot - s->hdot_ref)
 			      + p->ki_drag * s->i_drag;
+			}
 			ldm = fmax(lift / dm, 0.3);
 			s->ld_cmd = ldc;
 			sm = fmin(acos(clampd(ldc / ldm, -1.0, 1.0)), p->sig_max);
@@ -283,7 +309,10 @@ void WE_Step(WeState *s, const WeParams *p, const WeSensors *in, WeCommands *out
 
 	/* ---------------- control ---------------- */
 	{
-		double e_sig = wrap(s->sigma_cmd - sigma), sigdot = clampd(p->k_sig * e_sig, -p->sigdot_max, p->sigdot_max);
+		/* the bank (and reversal) rate limit: low while the jets and weak surfaces roll the vehicle, higher once the
+		 * ailerons are strong, so that the low-speed reversals lose less drag */
+		double sdm = p->sigdot_lo + (p->sigdot_max - p->sigdot_lo) * smooth(V, p->v_sig);
+		double e_sig = wrap(s->sigma_cmd - sigma), sigdot = clampd(p->k_sig * e_sig, -sdm, sdm);
 		double e_a = s->alpha_cmd - alpha, gd, cd_, wt[3], I[3] = {p->ixx, p->iyy, p->izz};
 		double wr = smooth(qbar, p->q_roll), wp = smooth(qbar, p->q_pitch), wy = 1.0 - smooth(V, p->v_rud);
 		double sbw = 1.0 - smooth(V, p->v_sb);
@@ -329,7 +358,7 @@ void WE_Step(WeState *s, const WeParams *p, const WeSensors *in, WeCommands *out
 		/* roll: the ailerons, limited to what the yaw that is left can cancel of their adverse yaw */
 		if (wr > 0.0 && qsb > 1.0 && fabs(clda) > 1e-6) {
 			double y_left = p->f_ay * yaw_cap + fabs(qsb * cndr) * p->dr_max * wy;
-			if (fabs(cnda) > 1e-9)
+			if (fabs(cnda) > 1e-9 && p->f_ay >= 0.0)      /* f_ay < 0: no limit (a test switch, chapter 26's ablation) */
 				da_lim = fmin(p->da_max, y_left / fabs(qsb * cnda));
 			da = clampd(wr * tq[0] / (qsb * clda), -da_lim, da_lim);
 			txs = qsb * clda * da;

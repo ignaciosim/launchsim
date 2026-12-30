@@ -124,16 +124,17 @@ function buildFlight(f, epoch, dh, D) {
   pos.addSamples(times, P);
   ori.addSamples(times, Q);
   const nodes = {};
-  const sp = f.kind === "spaceplane";
+  const wr = f.kind === "waverider";
+  const sp = f.kind === "spaceplane" || wr;
   if (sp) {
-    for (const [name, s] of Object.entries(D.surfaces)) {
+    for (const [name, s] of Object.entries(wr ? D.wr_surfaces : D.surfaces)) {
       const key = name.slice(3), axis = new Cesium.Cartesian3(...s.axis);
       const rot = new Cesium.SampledProperty(Cesium.Quaternion);
       const R = f[key].map(d => Cesium.Quaternion.fromAxisAngle(axis, Cesium.Math.toRadians(s.sign * d), new Cesium.Quaternion()));
       rot.addSamples(times, R);
       nodes[name] = new Cesium.NodeTransformationProperty({ rotation: rot });
     }
-    nodes["SP_Gear"] = new Cesium.NodeTransformationProperty({ scale: stepScale(times, f.gear.map(g => g > 0.5)) });
+    nodes[wr ? "WR_Gear" : "SP_Gear"] = new Cesium.NodeTransformationProperty({ scale: stepScale(times, f.gear.map(g => g > 0.5)) });
   } else {
     const tr = new Cesium.SampledProperty(Cesium.Cartesian3);
     tr.addSamples(times, f.cg.map(c => new Cesium.Cartesian3(0, 0, c)));      // drawn from the nose; the origin is the CG
@@ -158,10 +159,10 @@ function buildFlight(f, epoch, dh, D) {
     name: f.name,
     availability: new Cesium.TimeIntervalCollection([new Cesium.TimeInterval({ start, stop })]),
     position: pos, orientation: ori,
-    model: { uri: sp ? "spaceplane.glb" : "launcher.glb", minimumPixelSize: sp ? 56 : 72, maximumScale: 20000,
+    model: { uri: wr ? "waverider.glb" : (sp ? "spaceplane.glb" : "launcher.glb"), minimumPixelSize: sp ? 56 : 72, maximumScale: 20000,
              nodeTransformations: nodes, runAnimations: false },
     path: { width: 2, leadTime: 0, trailTime: 1e6, resolution: 2,
-            material: sp ? Cesium.Color.fromCssColorString("#f47230") : Cesium.Color.fromCssColorString("#4aa3ff") },
+            material: Cesium.Color.fromCssColorString(wr ? "#e8c547" : (sp ? "#f47230" : "#4aa3ff")) },
     viewFrom: sp ? new Cesium.Cartesian3(-12, -12, 5) : new Cesium.Cartesian3(-60, -60, 25),
   });
   e.lsFlight = f; e.lsTimes = times; e.lsStart = start; e.lsStop = stop;
@@ -221,7 +222,7 @@ function setCamera(mode) {
   document.querySelectorAll("#side button[id^=cam-]").forEach(b => b.classList.toggle("on", b.id === "cam-" + mode));
   const e = lsv.current;
   if (!e) return;
-  const sp = e.lsFlight.kind === "spaceplane";
+  const sp = e.lsFlight.kind !== "launcher";
   if (mode === "free") { viewer.trackedEntity = undefined; return; }
   e.viewFrom = mode === "chase" ? (sp ? new Cesium.Cartesian3(-12, -12, 5) : new Cesium.Cartesian3(-60, -60, 25))
                                 : new Cesium.Cartesian3(-400000, -400000, 600000);
@@ -237,7 +238,7 @@ function setCamera(mode) {
   const hRwy = await terrainHeight(D.runway.lon, D.runway.lat);
   lsv.dh = { launch: hPad === null ? 0 : hPad - D.pad[2], ret: hRwy === null ? 0 : hRwy - D.runway.elev[0] };
   for (const f of D.flights) {
-    f.dh = await heightOffsets(f, f.kind === "spaceplane" ? lsv.dh.ret : lsv.dh.launch);
+    f.dh = await heightOffsets(f, f.kind !== "launcher" ? lsv.dh.ret : lsv.dh.launch);
     const e = buildFlight(f, epoch, f.dh, D);
     lsv.entities.push(e);
     const b = document.createElement("button");

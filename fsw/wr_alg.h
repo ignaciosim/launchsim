@@ -130,6 +130,8 @@ typedef struct {
 	double q_taem;                     /* pitch-rate limit in TAEM [rad/s] */
 	double x_mep, f_mep, de_mep, r_mep; /* minimum entry point: its HAC exit [m]; taken when the energy is short by more
 	                                       than f_mep of the energy still to lose plus de_mep [m], inside r_mep [m] */
+	double k_p_sup, m_kp[2];            /* TAEM roll-rate gain above Mach m_kp[1] (k_p below m_kp[0]; blended between):
+	                                       lower where the ailerons are weak (chapter 26) */
 	double alpha_mld[WR_N_M];          /* angle of attack of maximum L/D, trimmed, by Mach [rad] */
 } WrParams;
 

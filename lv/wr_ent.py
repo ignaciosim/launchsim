@@ -6,6 +6,7 @@ in the same simulation, to the stop.
 
   PYTHONPATH=.pylib python3 lv/wr_ent.py [--dv 115] [--az 60] [--range KM] [--drange KM] [--cross 0] [--dgam 0]
                                          [--rho 1.0] [--kcx 1.0] [--kcz 1.0] [--dcm 0] [--set k=v ...] [--entry-only]
+                                         [--replay results/wr_ent/replay.npz]
 
 The entry interface follows from the 400 km orbit and the deorbit burn --dv, as for the HL-20 (lv/sp_entry.py): its
 inertial speed and flight-path angle, less the Earth's rotation. It is placed on the great circle arriving at the HAC
@@ -38,10 +39,24 @@ COLS = ["t", "lat", "lon", "h", "v", "gam", "chi", "mach", "qbar", "qbar_est", "
         "mass"]
 
 
+_TAEM_START = {}
+
+
+def taem_start(T=None):
+	"""the TAEM reference's start (wr_taem.reference): range to go via the HAC, height, speed (cached per process)"""
+	if not _TAEM_START:
+		import wr_taem as TA
+		fsw, aero, st, traj, _ = TA.setup(None, TA.Q_TAEM, T)
+		_TAEM_START.update(st, r_hac=fsw.p.r_hac, x_hx=fsw.p.x_hx)
+	return _TAEM_START
+
+
 def entry_software(T=None, fsw_set=None, mass=None):
 	efs = EntrySoftware()
 	m = mass if mass is not None else V.mass_properties(("orbital-engine propellant",))[0] + WL.PROP_LEFT
 	efs.load_vehicle(V, m, land.RUNWAY, T)
+	st = taem_start(T)
+	efs.set(r_taem=st["range"], r_hac=st["r_hac"], x_hx=st["x_hx"], h_end=st["h"], v_end=st["V"])
 	if fsw_set:
 		efs.set(**fsw_set)
 	return efs
@@ -157,13 +172,16 @@ def fly_entry(f, efs, t_max, quiet=False, rho_k=1.0, stop_at=None):
 
 
 def run(out=None, rng=None, az_f=60.0, cross=0.0, dv=115.0, dgam=0.0, rho_k=1.0, k_cx=1.0, k_cz=1.0, dcm=0.0, drange=0.0,
-        t_max=3000.0, quiet=False, fsw_set=None, entry_only=False, stop_at=None, T=None, taem_set=None):
+        t_max=3000.0, quiet=False, fsw_set=None, entry_only=False, stop_at=None, T=None, taem_set=None, replay_path=None):
 	efs = entry_software(T, fsw_set)
 	if rng is None:
 		rng = plan_range(az_f, cross, dv, dgam, fsw_set, T)
 	rng += drange
 	ic, (speed, gamma) = entry_interface(efs, rng, az_f, cross, dv, dgam)
 	f = entry_plant(efs, ic, rho_k, k_cx, k_cz, dcm)
+	if replay_path:                       # the replay log for the viewers (lv/replay.py), entry to the stop
+		import replay
+		f = replay.Recorder(f, "waverider")
 	if not quiet:
 		vi, gi = SPE.ei_from_deorbit(dv)
 		print("entry interface (deorbit burn %.0f m/s: inertial %.0f m/s at %.2f deg): %.2f deg, %.2f deg, 120 km, Earth-relative %.0f m/s at "
@@ -178,6 +196,11 @@ def run(out=None, rng=None, az_f=60.0, cross=0.0, dv=115.0, dgam=0.0, rho_k=1.0,
 		land.write_csv(os.path.join(out, "wr_entry.csv"), A, COLS)
 	if "DONE" in res["events"] and not entry_only:
 		land_after(f, res, quiet, taem_set, out, T)
+	if replay_path:
+		os.makedirs(os.path.dirname(os.path.abspath(replay_path)), exist_ok=True)
+		n = f.save(replay_path)
+		if not quiet:
+			print("replay log: %s (%d rows)" % (replay_path, n))
 	if not quiet:
 		report(res)
 	return res, A
@@ -196,7 +219,7 @@ def land_after(f, res, quiet=False, taem_set=None, out=None, T=None, t_max=1500.
 	M, q0, a0 = f["velocities/mach"], f["aero/qbar-psf"] * 47.880259, f["aero/alpha-rad"]
 	de0, bf0 = aero.trim(M, math.degrees(a0))
 	mde, ma = fsw.schedule(q0, a0, M)
-	fsw.set(de0=de0 - (-(ma - p.ma_des) / mde * a0), bf0=f["fcs/bf-pos-deg"], sb0=0.5 * (c.surf[3] - c.surf[4]))
+	fsw.set(de0=de0 - (-(ma - p.ma_des) / mde * a0), bf0=bf0, sb0=0.5 * (c.surf[3] - c.surf[4]))
 	L, lev = WL.fly(f, fsw, t_max, quiet, land.Runway(), 6)
 	res["terminal"] = TA.summary(L, lev, p)
 	res["terminal_rows"] = L
@@ -238,10 +261,11 @@ def main():
 	ap.add_argument("--dcm", type=float, default=0.0)
 	ap.add_argument("--set", nargs="*", default=[], help="flight-software parameters k=v")
 	ap.add_argument("--entry-only", action="store_true")
+	ap.add_argument("--replay", default=None, help="also write a replay log for the viewers (lv/replay.py) here")
 	a = ap.parse_args()
 	fs = {k: float(v) for k, v in (kv.split("=") for kv in a.set)}
 	run(a.out, None if a.range is None else a.range * 1e3, a.az, a.cross, a.dv, a.dgam, a.rho, a.kcx, a.kcz, a.dcm, a.drange * 1e3,
-	    fsw_set=fs or None, entry_only=a.entry_only)
+	    fsw_set=fs or None, entry_only=a.entry_only, replay_path=a.replay)
 
 
 if __name__ == "__main__":

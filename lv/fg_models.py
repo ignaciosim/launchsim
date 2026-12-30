@@ -185,6 +185,55 @@ class Model:
 			o.loft([wl[:12], wl[12:]], MAT["dark"])
 		return hinges
 
+	# ------------------------------------------------------------------ the waverider (step 22: the CesiumJS viewer)
+	def waverider(self):
+		"""the waverider from lv/wr_vehicle.py's geometry, origin at the entry CG: body (white blankets above, dark tiles
+		below), the fins; as hinged parts the elevons and the body flap (positive: trailing edge down, a right-hand
+		rotation about the hinge axis towards +y) and the two rudders (positive: trailing edge left, so a left-hand
+		rotation about the hinge line pointing up; the speedbrake opens both outward); the gear. Returns key -> (object
+		name, hinge point, hinge point 2, sign), as spaceplane()"""
+		import wr_vehicle as V
+		_, cg, _ = V.mass_properties()
+		d = np.array([-cg[0], 0.0, -cg[2]])
+		tris = V.body_triangles()
+		body = self.obj("WR_Body")
+		up = V.UP + d
+		for j in range(up.shape[0] - 1):
+			for k in range(up.shape[1] - 1):
+				body.poly(body.add([up[j, k], up[j + 1, k], up[j + 1, k + 1], up[j, k + 1]]), MAT["white"])
+		flaps = {n: self.obj("WR_" + n) for n in V.FLAPS}
+		for a, b, c, t in tris:
+			if t == "lower":
+				body.poly(body.add([a + d, b + d, c + d]), MAT["tile"])
+			elif t == "base":
+				body.poly(body.add([a + d, b + d, c + d]), MAT["grey"])
+			elif t in flaps:
+				o = flaps[t]
+				o.poly(o.add([a + d, b + d, c + d]), MAT["surf"])
+		hinges = {}
+		for n in V.FLAPS:
+			p, ax = V._hinge_axis(n)
+			hinges[n] = ("WR_" + n, p + d, p + d + 0.1 * np.asarray(ax), 1.0)
+		for side, key in ((1, "rur"), (-1, "rul")):
+			fixed, rud = V.fin_geometry(side)
+			body.poly(body.add([q + d for q in fixed]), MAT["white"])
+			o = self.obj("WR_" + key)
+			o.poly(o.add([q + d for q in rud]), MAT["surf"])
+			rh, th = rud[0] + d, rud[3] + d                       # the hinge line, root to tip
+			hinges[key] = ("WR_" + key, rh, th, -1.0)
+		o = self.obj("WR_Gear")
+		for (x, y, z) in (V.GEAR["nose"], V.GEAR["main"], (V.GEAR["main"][0], -V.GEAR["main"][1], V.GEAR["main"][2])):
+			jj = int(np.argmin(np.abs(V.WR.up[:, 0, 1] - y)))
+			zb = float(np.interp(x, V.WR.lo[jj, :, 0], V.WR.lo[jj, :, 2]))
+			rw = 0.05
+			body_of_revolution(o, [zb, z + rw], [0.011, 0.011], MAT["metal"], n=6)
+			o.v[-12:] = [(x + p[1] + d[0], y + p[2], p[0] + d[2]) for p in o.v[-12:]]
+			zc = z + rw + d[2]
+			wl = [(x + d[0] + rw * math.sin(t), y + yy, zc + rw * math.cos(t)) for yy in (-0.013, 0.013)
+			      for t in np.linspace(0, 2 * math.pi, 12, endpoint=False)]
+			o.loft([wl[:12], wl[12:]], MAT["dark"])
+		return hinges
+
 	@staticmethod
 	def _sign(name, key, c0, a, b, dx):
 		"""+1 if a positive rotation about a->b (right-hand rule) moves the surface as a positive deflection does"""

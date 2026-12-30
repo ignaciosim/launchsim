@@ -62,7 +62,8 @@ typedef struct {
 	double jet_m[WE_N_JET][3];             /* moment of each jet about the CG, body axes [N m] */
 	double rw_lat, rw_lon, rw_hdg;         /* the runway [rad] */
 	double x_hx;                           /* the HAC exit, on the extended centreline [m] */
-	double r_taem;                         /* entry ends this far (great circle) from the HAC exit [m] */
+	double r_taem;                         /* entry ends at this range to go via the HAC (the TAEM reference's start) [m] */
+	double r_hac;                          /* the HAC radius [m] */
 	/* I-loads against Earth-relative speed, along the alpha profile: trimmed L/D and drag coefficient; elevon trim
 	 * (body flap at bf_trim); per degree about that trim: pitch (Cm per deg of both elevons), roll and yaw (Cl, Cn per
 	 * deg of aileron), yaw (Cn per deg of differential rudder) */
@@ -71,12 +72,13 @@ typedef struct {
 	double a_tab[WE_N_A], c_drag[WE_N_A];  /* hypersonic drag coefficient against alpha (dynamic pressure from drag) */
 	double bf_trim;                        /* body flap [deg] */
 	/* guidance */
-	double sig0, d_c, v_tr, v_end, h_end, qbar_T, q_max, k_sg, r_nose, n_max, h_scale, wn, zeta;
+	double sig0, d_c, v_tr, v_end, h_end, qbar_T, q_max, k_sg, r_nose, n_max, h_scale, wn, wn_tr, zeta;
 	double d_pre, hdot_pre, k_lo, k_hi, sig_max, db_hi, db_lo, v_db_hi, v_db_lo, dt_guid, alpha_rate;
 	double qbar_max, g_min, tr_lo, tr_hi, ki_drag, i_drag_max, h_pre;
 	/* control */
 	double k_sig, sigdot_max, k_alpha, ki_alpha, k_beta, k_w[3], q_roll[2], q_pitch[2], db_rate, t_min_on, da_max, ki_w, tau_i_max;
-	double f_ay;                           /* share of the yaw jets' torque the ailerons' adverse yaw may use */
+	double f_ay;                           /* share of the yaw jets' torque the ailerons' adverse yaw may use (< 0: no limit) */
+	double sigdot_lo, v_sig[2];            /* bank-rate limit below v_sig[0] (sigdot_max above v_sig[1]) */
 	double v_rud[2];                       /* yaw blends from the jets to the rudders between these speeds [m/s] (low, high) */
 	double dr_max, sb_nom, v_sb[2];        /* rudder yaw limit [deg]; speedbrake opens to sb_nom between v_sb (low, high) */
 	int grp[6][4];                         /* jet select: +roll, -roll, +pitch, -pitch, +yaw, -yaw */

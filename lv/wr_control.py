@@ -108,7 +108,8 @@ def law(S, P, x, xc, cmd, sas=None):
 	# lateral
 	ps, rs = pr * math.cos(a) + r * math.sin(a), r * math.cos(a) - pr * math.sin(a)
 	p_cmd = p.k_phi * (cmd[1] - ph)
-	psd = p.k_p * (p_cmd - ps)
+	kp = p.k_p + (p.k_p_sup - p.k_p) * min(max((M - p.m_kp[0]) / (p.m_kp[1] - p.m_kp[0]), 0.0), 1.0)   # wr_alg.c's TAEM schedule
+	psd = kp * (p_cmd - ps)
 	rsd = p.k_r * (G0 * math.sin(ph) * math.cos(th) / Vt - rs) + p.k_beta * b
 	pdot, rdot = psd * math.cos(a) - rsd * math.sin(a), psd * math.sin(a) + rsd * math.cos(a)
 	kq = 1.0 / (qb * p.sref * p.bref)

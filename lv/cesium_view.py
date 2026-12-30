@@ -137,7 +137,23 @@ def build_models(out):
 		f.write(glb(lv, "LV_Root"))
 	with open(os.path.join(out, "spaceplane.glb"), "wb") as f:
 		f.write(glb(spp, "SP_Root"))
-	return surf
+	# the waverider (step 22): its own model, the parts hinged the same way
+	w = fm.Model()
+	wh = w.waverider()
+	wsurf, wparts = {}, []
+	for o in w.objs:
+		h = next((h for h in wh.values() if h[0] == o.name), None)
+		if h:
+			_, a, b, sg = h
+			a, b = np.array(a, float), np.array(b, float)
+			ax = (b - a) / np.linalg.norm(b - a)
+			wsurf[o.name] = {"axis": list(map(float, to_gltf(ax))), "sign": float(sg)}
+			wparts.append((o.name, o, a))
+		else:
+			wparts.append((o.name, o, np.zeros(3)))
+	with open(os.path.join(out, "waverider.glb"), "wb") as f:
+		f.write(glb(wparts, "WR_Root"))
+	return surf, wsurf
 
 
 # ------------------------------------------------------------------------------------------------ flights
@@ -167,7 +183,7 @@ def pick(t, h):
 
 def flight(d, t_offset, pl):
 	"""a replay log as the page's samples: times from lift-off [s], positions, ENU quaternions, the parts' state"""
-	sp = d["kind"] == "spaceplane"
+	sp = d["kind"] in ("spaceplane", "waverider")
 	k = pick(d["t"], d["h"])
 	lat, lon, h, psi = d["lat"][k].astype(float), d["lon"][k].astype(float), d["h"][k].astype(float), d["psi"][k].astype(float)
 	if sp:
@@ -177,7 +193,8 @@ def flight(d, t_offset, pl):
 	r = lambda a, n=3: [round(float(x), n) for x in a]
 	f = {"kind": d["kind"], "t": r(d["t"][k] + t_offset, 3), "lon": r(lon, 7), "lat": r(lat, 7), "h": r(h, 2), "q": r(q.ravel(), 7),
 	     "vt": r(d["vt"][k], 1), "mach": r(d["mach"][k], 2), "agl": r(d["agl"][k], 1)}
-	keys = ["wfl", "wfr", "bful", "bfur", "bfll", "bflr", "rud", "gear", "wow", "jets"] if sp else ["cg", "s1", "s2", "fairing", "thr0", "thr1", "thr2"]
+	keys = {"spaceplane": ["wfl", "wfr", "bful", "bfur", "bfll", "bflr", "rud", "gear", "wow", "jets"],
+	        "waverider": ["ell", "elr", "bf", "rul", "rur", "gear", "wow", "jets"]}.get(d["kind"], ["cg", "s1", "s2", "fairing", "thr0", "thr1", "thr2"])
 	for c in keys:
 		f[c] = r(d[c][k], 2)
 	return f
@@ -205,11 +222,39 @@ def dedupe(ev):
 	return out
 
 
-def build(launch, ret, out=OUT):
+def wr_events(f, run_dir):
+	"""the waverider's events, from the entry and terminal logs next to its replay log (lv/wr_ent.py --out)"""
+	t0 = f["t"][0]
+	ev = [["entry interface (120 km)", t0]]
+	ec = os.path.join(run_dir, "wr_entry.csv")
+	t_if = None
+	if os.path.exists(ec):
+		E = np.genfromtxt(ec, delimiter=",", names=True)
+		ev.append(["peak heating", float(E["t"][np.argmax(E["heat"])]) + t0])
+		ev.append(["peak dynamic pressure", float(E["t"][np.argmax(E["qbar"])]) + t0])
+		for i in np.where(np.diff(E["reversals"]) > 0)[0]:
+			ev.append(["bank reversal %d" % int(E["reversals"][i + 1]), float(E["t"][i + 1]) + t0])
+		t_if = float(E["t"][-1]) + t0
+		ev.append(["TAEM interface (Mach 2.5)", t_if])
+	tc = os.path.join(run_dir, "wr_terminal.csv")
+	if os.path.exists(tc) and t_if is not None:
+		import wrfsw
+		L = np.genfromtxt(tc, delimiter=",", names=True)
+		for m in ("HAC", "OGS", "PREFLARE", "FLARE"):
+			k = np.where(L["mode"] == wrfsw.MODES.index(m))[0]
+			if len(k):
+				lab = {"HAC": "heading-alignment circle", "OGS": "outer glideslope", "PREFLARE": "pre-flare", "FLARE": "flare"}[m]
+				ev.append([lab, float(L["t"][k[0]]) + t_if])
+	ev += events(f, [("gear", "gear down", ""), ("wow", "touchdown", "")])
+	ev.append(["stop", f["t"][-1]])
+	return dedupe(ev)
+
+
+def build(launch, ret, out=OUT, wr=None):
 	os.makedirs(out, exist_ok=True)
-	surf = build_models(out)
+	surf, wsurf = build_models(out)
 	pl = Placement()
-	data = {"epoch": LAUNCH_UTC, "payload": "spaceplane", "surfaces": surf, "pad": PAD, "runway": {"lat": YPWR36[0], "lon": YPWR36[1], "lat1": YPWR36[2], "lon1": YPWR36[3],
+	data = {"epoch": LAUNCH_UTC, "payload": "spaceplane", "surfaces": surf, "wr_surfaces": wsurf, "pad": PAD, "runway": {"lat": YPWR36[0], "lon": YPWR36[1], "lat1": YPWR36[2], "lon1": YPWR36[3],
 	        "elev": [pl.e0, pl.e1]}, "flights": []}
 	if launch and os.path.exists(launch):
 		d = replay.load(launch)
@@ -245,6 +290,14 @@ def build(launch, ret, out=OUT):
 		ev += events(f, [("gear", "gear down", ""), ("wow", "touchdown", "")])
 		ev.append(["stop", f["t"][-1]])
 		f["events"] = dedupe(ev)
+		data["flights"].append(f)
+	if wr and os.path.exists(wr):
+		d = replay.load(wr)
+		# on the shared timeline after the other flights (its own entry is not one the launch put it on)
+		t0 = (data["flights"][-1]["t"][-1] + 600.0) if data["flights"] else 0.0
+		f = flight(d, t0 - float(d["t"][0]), pl)
+		f["name"] = "Waverider (entry to stop)"
+		f["events"] = wr_events(f, os.path.dirname(wr))
 		data["flights"].append(f)
 	with open(os.path.join(out, "flights.json"), "w") as fh:
 		json.dump(data, fh, separators=(",", ":"))
@@ -311,13 +364,14 @@ def main():
 	ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 	ap.add_argument("--launch", default=os.path.join(ROOT, "results", "replay_launch", "replay.npz"))
 	ap.add_argument("--ret", default=os.path.join(ROOT, "results", "replay_ret", "replay.npz"))
+	ap.add_argument("--wr", default=os.path.join(ROOT, "results", "wr_ent", "replay.npz"), help="the waverider's replay log (lv/wr_ent.py --replay)")
 	ap.add_argument("--host", default="127.0.0.1", help="address to serve on (0.0.0.0 or the VM's address: reachable from the Mac)")
 	ap.add_argument("--port", type=int, default=8770)
 	ap.add_argument("--no-serve", action="store_true")
 	ap.add_argument("--no-build", action="store_true")
 	a = ap.parse_args()
 	if not a.no_build:
-		build(a.launch, a.ret)
+		build(a.launch, a.ret, wr=a.wr)
 	if not a.no_serve:
 		serve(a.host, a.port)
 
