@@ -14,12 +14,12 @@
     <location name="AERORP" unit="M"> <x>1.7484</x> <y>0</y> <z>-0.5000</z> </location>
   </metrics>
   <mass_balance>
-    <ixx unit="KG*M2"> 7.775 </ixx>
-    <iyy unit="KG*M2"> 90.788 </iyy>
-    <izz unit="KG*M2"> 93.929 </izz>
-    <ixz unit="KG*M2"> 9.256 </ixz>
-    <emptywt unit="KG"> 210.000 </emptywt>
-    <location name="CG" unit="M"> <x>1.6497</x> <y>0</y> <z>-0.4131</z> </location>
+    <ixx unit="KG*M2"> 7.770 </ixx>
+    <iyy unit="KG*M2"> 90.700 </iyy>
+    <izz unit="KG*M2"> 93.846 </izz>
+    <ixz unit="KG*M2"> 9.275 </ixz>
+    <emptywt unit="KG"> 181.500 </emptywt>
+    <location name="CG" unit="M"> <x>1.6418</x> <y>0</y> <z>-0.4149</z> </location>
   </mass_balance>
   <ground_reactions>
     <contact type="BOGEY" name="NOSE">

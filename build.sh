@@ -10,3 +10,5 @@ gcc $CFLAGS -Ifsw fsw/cap_gnc.c fsw/lv_rcs.c fsw/lv_fdir.c -lm -o build/mil/libc
 echo "built build/mil/libcap_gnc.so (the entry capsule, step 9)"
 gcc $CFLAGS -Ifsw fsw/sp_alg.c fsw/sp_ent.c fsw/sp_deorbit.c -lm -o build/mil/libsp_alg.so
 echo "built build/mil/libsp_alg.so (the spaceplane: deorbit, entry, TAEM, approach and landing, steps 11-14)"
+gcc $CFLAGS -Ifsw fsw/wr_alg.c -lm -o build/mil/libwr_alg.so
+echo "built build/mil/libwr_alg.so (the waverider: approach and landing, step 20)"

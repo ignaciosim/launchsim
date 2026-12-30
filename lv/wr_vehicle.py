@@ -717,7 +717,7 @@ def mass_properties(without=()):
 	group is in `without` left out (e.g. the propellant)"""
 	pts, ms = [], []
 	for name, m, P, w, grp in mass_budget():
-		if grp in without or name.split()[0] in without:
+		if grp in without or name in without or name.split()[0] in without:
 			continue
 		pts.append(P), ms.append(m * w)
 	P, m = np.concatenate(pts), np.concatenate(ms)
