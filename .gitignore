@@ -6,3 +6,4 @@ aircraft/spaceplane/hypersonic.npz
 aircraft/spaceplane/atmosphere.npy
 .tools/
 cfs/bundle/
+aircraft/waverider/aero.npz
