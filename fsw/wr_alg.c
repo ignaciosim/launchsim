@@ -1,11 +1,13 @@
-/* wr_alg.c -- the waverider's flight software for the approach and landing (step 20). See wr_alg.h.
+/* wr_alg.c -- the waverider's flight software from Mach 2.5 to the stop: TAEM (step 21), approach and landing
+ * (step 20). See wr_alg.h.
  *
- * The guidance (outer glideslope, pre-flare, inner glideslope, flare, derotation, rollout, autobrake) has the HL-20's
+ * TAEM follows the HL-20's (sp_alg.c, chapter 15) and shares its geometry (taem_geo.c). The guidance (outer glideslope, pre-flare, inner glideslope, flare, derotation, rollout, autobrake) has the HL-20's
  * structure (sp_alg.c, chapter 15), retuned for this vehicle. The control laws are the waverider's own.
  */
 #include <math.h>
 #include <string.h>
 #include "wr_alg.h"
+#include "taem_geo.h"
 
 #define PI 3.14159265358979323846
 #define D2R (PI / 180.0)
@@ -15,7 +17,9 @@
 
 static double clampd(double x, double lo, double hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
-static const double MACH_GRID[WR_N_M] = {0.2, 0.4, 0.6, 0.8};
+static const double MACH_GRID[WR_N_M] = {0.2, 0.4, 0.6, 0.8, 0.95, 1.1, 1.5, 2.0, 2.5, 3.0};
+
+static double wrap(double a) { return atan2(sin(a), cos(a)); }
 #define A0_DEG (-4.0)
 #define DA_DEG 2.0
 
@@ -73,7 +77,11 @@ void WR_Defaults(WrParams *p)
 	p->k_h = 0.25;
 	p->k_th = 2.5;
 	p->q_max = 12.0 * D2R;
-	p->mde_min = 0.05;
+	p->mde_min = 0.15;                  /* the floor on the elevon effectiveness the gains are scaled by (chapter 25): at
+	                                       Mach 2.8 the elevons have a third of their Mach-2 power, the scaled gains asked
+	                                       for more rate than the 60 deg/s actuators have and the vehicle departed in a
+	                                       pitch limit cycle. Where they are this weak the loop accepts less bandwidth
+	                                       (the airframe is nearly neutral there) */
 	/* trim */
 	p->bf0 = 0.0;
 	p->bf_min = -20.0;
@@ -117,6 +125,58 @@ void WR_Defaults(WrParams *p)
 	p->k_nws = 0.5;
 	p->qbar_min = 300.0;
 	p->tau_rdot = 0.03;
+	/* TAEM (chapter 25) */
+	p->taem = 0.0;
+	p->r_hac = 4000.0;
+	p->x_hx = -10000.0;                /* the HAC exit: the outer glideslope there is 3.1 km up */
+	p->x_mep = -6000.0;                /* the minimum entry point's HAC exit: 1.8 km up, 1.3 km lower */
+	p->f_mep = 0.1;                    /* the max-L/D glide gains ~20 % of the reference's loss; count on half of it */
+	p->de_mep = 300.0;
+	p->r_mep = 60000.0;
+	p->hac_side = 0.0;
+	p->phi_taem = 45.0 * D2R;
+	p->k_chi = 1.5;
+	/* radial loop on the circle: r'' = -g dphi, so omega = sqrt(g k_rad) = 0.1 rad/s, damping g k_radd / (2 omega) = 0.8
+	 * (the HL-20's 1e-4 and 2e-3 give 0.03 rad/s: a 200 s period, for a turn that lasts 20-60 s) */
+	p->k_rad = 1.0e-3;
+	p->k_radd = 0.016;
+	p->k_hh = 0.05;
+	p->hdot_lim = 40.0;
+	p->k_gt = 0.5;
+	p->n_max = 2.5;
+	p->k_al = 1.0;
+	p->alpha_hi = 16.0 * D2R;
+	p->alpha_lo = 0.0;
+	p->qbar_lo = 1500.0;
+	p->qbar_hi = 9000.0;
+	p->k_qb = 0.01;
+	p->sb_nom = 15.0;
+	p->k_sbe = 0.02;
+	p->de_sturn = 1500.0;
+	p->de_sturn_off = 300.0;
+	p->de_low = 800.0;                 /* max-L/D glide below this energy deficit (x range/40 km): at 1500 m a 15 % drag
+	                                      error flew 1.2 km short all the way at the reference speed, never gliding at
+	                                      max L/D, and the minimum entry point could not save it */
+	p->t_lead_hac = 5.0;
+	p->sb0 = 15.0;
+	p->p_taem = 10.0 * D2R;
+	p->tau_wind = 10.0;
+	p->dn_max = 0.5;
+	p->q_taem = 6.0 * D2R;
+	{
+		int k;
+		for (k = 0; k < WR_N_M; k++)
+			p->alpha_mld[k] = 8.0 * D2R;
+	}
+}
+
+static double tab1m(const double *t, double mach)
+{
+	int j = 0;
+	mach = clampd(mach, MACH_GRID[0], MACH_GRID[WR_N_M - 1]);
+	while (j < WR_N_M - 2 && mach > MACH_GRID[j + 1])
+		j++;
+	return t[j] + (t[j + 1] - t[j]) * (mach - MACH_GRID[j]) / (MACH_GRID[j + 1] - MACH_GRID[j]);
 }
 
 void WR_Init(WrState *s)
@@ -135,6 +195,14 @@ static void geometry(WrState *s, const WrParams *p)
 	s->x_pf1 = xi + T * cos(p->gam_igs);
 	s->xc = x1 + p->r_pf * sin(s->g1);
 	s->hc = h1 + p->r_pf * cos(s->g1);
+}
+
+/* the reference's energy height at the nominal HAC exit (the end of TAEM) */
+static double e_hx(const WrParams *p)
+{
+	double h, d, e;
+	TG_RefAt(p->ref_r, p->ref_h, p->ref_e, WR_N_REF, -p->x_hx, &h, &d, &e);
+	return e;
 }
 
 void WR_Profile(const WrState *s, const WrParams *p, double x, double *h, double *gam, double *dgam_dx)
@@ -222,16 +290,27 @@ void WR_Step(WrState *s, const WrParams *p, const WrSensors *in, WrCommands *out
 	double pr = in->w[0], q = in->w[1], r = in->w[2];
 	double gam = atan2(hdot, vg), h_mg, hr, href = 0.0, gref = 0.0, dg = 0.0, hdot_cmd = 0.0, gam_cmd = 0.0, q_cmd = 0.0;
 	double de, de_q = 0.0, de_a = 0.0, mde, ma, da = 0.0, dr = 0.0, phi_cmd = 0.0, p_cmd = 0.0, r_cmd = 0.0, sb_t, sb_eff;
-	double brake = 0.0, steer = 0.0, alpha_cmd = 0.0;
-	int airborne;
+	double brake = 0.0, steer = 0.0, alpha_cmd = 0.0, n_cmd = 0.0;
+	double chi = atan2(vy, vx), rtg = 0.0, e_ref = 0.0, e_err = 0.0, arc = 0.0, s_thr = 1e30, s_off = 0.0;
+	int airborne, taem;
 
 	if (!s->init) {
-		s->mode = WR_OGS;
+		s->mode = p->taem > 0.5 ? WR_ACQ : WR_OGS;
+		s->x_hx = p->x_hx;
 		s->t_prev = in->t;
 		s->t_mode = in->t;
-		s->sb = s->sb_i = p->sb_min;
+		s->sb = s->sb_i = p->taem > 0.5 ? p->sb0 : p->sb_min;
 		s->de_i = p->de0;
 		s->bf = p->bf0;
+		if (s->mode == WR_ACQ) {
+			/* the HAC side: the one whose range to go best matches the energy on board */
+			double tx, ty, arc0, r_e = TG_RangeForEnergy(p->ref_r, p->ref_e, WR_N_REF, h + v * v / (2.0 * G0));
+			if (p->hac_side != 0.0)
+				s->side = p->hac_side > 0 ? 1.0 : -1.0;
+			else
+				s->side = fabs(TG_HacRange(s->x_hx, p->r_hac, 1.0, x, y, &tx, &ty, &arc0) - r_e) <=
+				          fabs(TG_HacRange(s->x_hx, p->r_hac, -1.0, x, y, &tx, &ty, &arc0) - r_e) ? 1.0 : -1.0;
+		}
 		s->init = 1;
 	}
 	dt = in->t - s->t_prev;
@@ -243,9 +322,91 @@ void WR_Step(WrState *s, const WrParams *p, const WrSensors *in, WrCommands *out
 	hr = in->h_radar >= 0.0 ? in->h_radar : h;
 	h_mg = hr + p->xg_b * sin(th) - p->zg_b * cos(th) * cos(ph);
 
+	/* ---------------- TAEM: range to go and energy against the reference ---------------- */
+	if (s->mode < WR_OGS) {
+		/* the reference was computed in still air; energy buys range through the AIR. Estimate the wind (ground
+		 * velocity minus air velocity) and stretch each leg by airspeed over ground speed along it */
+		double mep_dh, ax, ay, hh, dh, vh = sqrt(fmax(v * v - hdot * hdot, 1.0)), tan_len, fac_t = 1.0, fac_f;
+		double kf = clampd(dt / p->tau_wind, 0.0, 1.0);
+		TG_AirVelocity(v, a, in->beta, ph, th, in->psi, &ax, &ay);
+		if (in->t - s->t_mode < 1e-9 && s->mode == WR_ACQ && s->wind[0] == 0.0 && s->wind[1] == 0.0) {
+			s->wind[0] = vx - ax;
+			s->wind[1] = vy - ay;
+		}
+		s->wind[0] += kf * (vx - ax - s->wind[0]);
+		s->wind[1] += kf * (vy - ay - s->wind[1]);
+		fac_f = clampd(vh / (vh + s->wind[0]), 0.7, 1.6);    /* headwind along the runway = -wind x */
+		if (s->mode == WR_HAC) {
+			arc = TG_HacArc(s->x_hx, p->r_hac, s->side, x, y);
+			tan_len = 0.0;
+		} else {
+			double r0 = TG_HacRange(s->x_hx, p->r_hac, s->side, x, y, &s->tx, &s->ty, &arc);
+			tan_len = fmax(r0 - p->r_hac * arc + s->x_hx, 0.0);
+			if (tan_len > 1.0) {
+				double ux = (s->tx - x) / tan_len, uy = (s->ty - y) / tan_len;
+				fac_t = clampd(vh / (vh + s->wind[0] * ux + s->wind[1] * uy), 0.7, 1.6);
+			}
+		}
+		rtg = tan_len * fac_t + p->r_hac * arc - s->x_hx * fac_f;   /* range to go through the air [m] */
+		/* at the minimum entry point the reference still ends at the nominal HAC exit: look it up as if the last leg were
+		 * the nominal one, and ask for the glideslope's lower height there */
+		mep_dh = 0.0;
+		if (s->mep) {
+			rtg += (s->x_hx - p->x_hx) * fac_f;
+			mep_dh = tan(p->gam_ogs) * (s->x_hx - p->x_hx);
+		}
+		TG_RefAt(p->ref_r, p->ref_h, p->ref_e, WR_N_REF, rtg, &hh, &dh, &e_ref);
+		e_ref -= mep_dh;
+		{
+			/* the outer glideslope will want v_ref plus the headwind: ask for that energy too (TAS^2 / EAS^2 ~1.35 at
+			 * the HAC exit's 3 km) */
+			double dv = p->k_wind * fmax(-s->wind[0], 0.0);
+			e_ref += ((p->v_ref + dv) * (p->v_ref + dv) - p->v_ref * p->v_ref) / (2.0 * G0) * 1.35;
+		}
+		e_err = h + v * v / (2.0 * G0) - e_ref;
+		{
+			double scale = fmax(1.0, rtg / 40000.0);
+			s_thr = p->de_sturn * scale;
+			s_off = p->de_sturn_off * scale;
+			if (e_err < -p->de_low * scale)
+				s->low_e = 1;
+			/* minimum entry point (the Shuttle's MEP): short of energy by more than even the max-L/D glide can make up
+			 * (it beats the reference by ~20 % of the energy still to lose; count on half), move the HAC 4 km closer and
+			 * join the glideslope 1.3 km lower. Decided before the HAC, inside r_mep (further out the supersonic glide
+			 * still recovers deficits quickly), and latched */
+			if (!s->mep && s->mode != WR_HAC && rtg < p->r_mep &&
+			    e_err < -(p->de_mep + p->f_mep * fmax(e_ref - e_hx(p), 0.0))) {
+				s->mep = 1;
+				s->x_hx = p->x_mep;
+			}
+			else if (e_err > -0.5 * p->de_low * scale)
+				s->low_e = 0;
+		}
+	}
+
 	/* ---------------- mode logic ---------------- */
 	{
 		int m = s->mode;
+		if (m == WR_ACQ && e_err > s_thr && rtg > 2.0 * (p->r_hac * 2.0 * PI - s->x_hx)) {
+			m = WR_STURN;              /* too much energy for the range left: turn away from the HAC, lengthen the path */
+			s->sturn_dir = -s->side;
+		}
+		if (m == WR_STURN && e_err < s_off)
+			m = WR_ACQ;
+		if ((m == WR_ACQ || m == WR_STURN) && hypot(s->tx - x, s->ty - y) < vg * p->t_lead_hac)
+			m = WR_HAC;
+		if (m == WR_ACQ || m == WR_STURN) {
+			/* already on the circle and flying along it (after an S-turn ends close in): capture it, or the steering to
+			 * a tangent point that moves ahead as the vehicle turns would chase it round the circle. Along it means
+			 * within 0.2 rad of the circle's course: the HL-20's 0.5 rad also caught an ordinary tangent leg 2 km early,
+			 * still crossing towards the centre at 28 deg, and the turn then cut 800 m inside the circle */
+			double dx = x - s->x_hx, dy = y - s->side * p->r_hac;
+			double chi_c = atan2(dy, dx) + s->side * 0.5 * PI;
+			if (fabs(hypot(dx, dy) - p->r_hac) < 0.15 * p->r_hac && fabs(wrap(chi - chi_c)) < 0.2)
+				m = WR_HAC;
+		}
+		if (m == WR_HAC && s->mode == WR_HAC && (arc < 0.03 || (arc > 2.0 * PI - 0.3 && in->t - s->t_mode > 5.0)))
+			m = WR_OGS;                /* lined up: the approach and landing take over */
 		if (m == WR_OGS && x >= s->x_pf0 && s->ogs_ready)
 			m = WR_PREFLARE;
 		if (m == WR_PREFLARE && x >= s->x_pf1)
@@ -263,13 +424,13 @@ void WR_Step(WrState *s, const WrParams *p, const WrSensors *in, WrCommands *out
 			s->t_mode = in->t;
 			if (m == WR_ROLLOUT)
 				s->brake_i = 0.0;
-			if (m == WR_PREFLARE)
+			if (m == WR_PREFLARE || m == WR_OGS)
 				s->sb_i = s->sb;
 			if (m == WR_FLARE)   /* start the exponential where the vehicle is: no step in the commanded sink */
 				s->tau_f = clampd(h_mg / fmax(-hdot - p->hdot_td, 0.3), 0.8, 2.0 * p->tau_flare);
 		}
 	}
-	if (!s->ogs_ready) {
+	if (s->mode >= WR_OGS && !s->ogs_ready) {
 		/* the outer glideslope is a path through the air; over the ground it is steeper in a headwind */
 		double vh = sqrt(fmax(in->vtas * in->vtas - hdot * hdot, 1.0));
 		double hw = clampd(vh - vg, -0.3 * vh, 0.3 * vh);
@@ -278,9 +439,47 @@ void WR_Step(WrState *s, const WrParams *p, const WrSensors *in, WrCommands *out
 		s->ogs_ready = 1;
 	}
 	airborne = s->mode <= WR_FLARE;
+	taem = s->mode < WR_OGS;
 
 	/* ---------------- vertical guidance -> pitch-rate command ---------------- */
-	if (airborne) {
+	if (taem) {
+		/* follow the reference altitude for the range to go; the lift the path needs gives the angle of attack */
+		double dhdr, ee, ga, ga_cmd, gdot, n, cl;
+		TG_RefAt(p->ref_r, p->ref_h, p->ref_e, WR_N_REF, rtg, &href, &dhdr, &ee);
+		if (s->mep)                         /* the minimum entry point's glideslope is lower: so is the whole profile */
+			href -= tan(p->gam_ogs) * (s->x_hx - p->x_hx);
+		/* short of energy, aim that much below the reference altitude: since E = h + V^2/2g, that keeps the reference
+		 * SPEED and accepts being low. Climbing back to the reference altitude can only be paid for with speed: the first
+		 * long-range case did, reached the 16 deg alpha limit at 1.3 kPa and lost energy faster, on the back side of the
+		 * drag curve. (Too much energy stays on the reference altitude: the excess is speed, for the speedbrake.) */
+		hdot_cmd = -vg * dhdr + clampd(p->k_hh * (href + fmin(e_err, 0.0) - h), -p->hdot_lim, p->hdot_lim);
+		if (in->qbar > p->qbar_hi)          /* too fast: climb a little */
+			hdot_cmd += p->k_qb * (in->qbar - p->qbar_hi);
+		if (in->qbar < p->qbar_lo)          /* too slow for control authority: dive a little */
+			hdot_cmd -= p->k_qb * (p->qbar_lo - in->qbar);
+		ga = asin(clampd(hdot / v, -1.0, 1.0));
+		ga_cmd = asin(clampd(hdot_cmd / v, -0.9, 0.9));
+		gam_cmd = ga_cmd;
+		/* the path loop asks for a load factor n - cos(gamma) = V gdot / g: at 750 m/s a gain k_gt of 0.5 1/s makes that
+		 * 38 g per radian of path error, and the first supersonic flights pulled the elevons onto their stops. Limit the
+		 * demand in g: far out, the path converges in tens of seconds, which TAEM has */
+		gdot = clampd(p->k_gt * (ga_cmd - ga), -p->dn_max * G0 / v, p->dn_max * G0 / v);
+		n = clampd((cos(ga) + v * gdot / G0) / fmax(cos(ph), 0.3), 0.0, p->n_max);
+		cl = n * p->mass * G0 / (qb * p->sref);
+		alpha_cmd = alpha_for_cl(p, cl, M);
+		/* the maximum-L/D glide holds alpha, not the path: at high dynamic pressure that is more lift than weight and the
+		 * vehicle zooms (a phugoid), the 2 km low and Mach 2.8 cases up to the alpha limit at 0.9 kPa. Below qbar_lo the
+		 * path command, with its dive guard, has the last word */
+		if (s->low_e)
+			alpha_cmd = in->qbar < p->qbar_lo ? fmin(tab1m(p->alpha_mld, M), alpha_cmd) : tab1m(p->alpha_mld, M);
+		alpha_cmd = clampd(alpha_cmd, p->alpha_lo, p->alpha_hi);
+		n_cmd = qb * p->sref * tab(p->c_lift, alpha_cmd, M) / (p->mass * G0);
+		/* the pitch rate that turns the path at the commanded lift, plus the alpha error */
+		q_cmd = G0 / v * (n_cmd - cos(ga) * cos(ph)) + p->k_al * (alpha_cmd - a);
+		q_cmd = clampd(q_cmd, -p->q_taem, p->q_taem);
+		if (a + 0.3 * (q_cmd - q) > p->alpha_max)         /* angle-of-attack limit */
+			q_cmd = fmin(q_cmd, 2.0 * (p->alpha_max - a));
+	} else if (airborne) {
 		double gdot;   /* commanded rate of change of the flight-path angle [rad/s] */
 		if (s->mode != WR_FLARE) {
 			WR_Profile(s, p, x, &href, &gref, &dg);
@@ -334,7 +533,8 @@ void WR_Step(WrState *s, const WrParams *p, const WrSensors *in, WrCommands *out
 			/* command model: a pitch rate q_cmd builds angle of attack above trim as the lift curves the path,
 			 * a_m' = q_cmd - Z_alpha a_m (steady state q_cmd / Z_alpha). Centre the spring on it, or the spring fights the
 			 * very change the command asks for */
-			double zal = fmax(qb * p->sref * p->cl_alpha / (p->mass * v), 0.3);
+			double cla = fmax((tab(p->c_lift, a + 2.0 * D2R, M) - tab(p->c_lift, a - 2.0 * D2R, M)) / (4.0 * D2R), 1.0);
+			double zal = fmax(qb * p->sref * cla / (p->mass * v), 0.3);
 			de_a += -p->ma_des * s->a_m / mde;
 			s->a_m += (q_cmd - zal * s->a_m) * dt;
 		}
@@ -354,7 +554,11 @@ void WR_Step(WrState *s, const WrParams *p, const WrSensors *in, WrCommands *out
 	{
 		double veas = sqrt(2.0 * in->qbar / RHO0);
 		out->v_eas = veas;
-		if (s->mode == WR_OGS) {
+		if (taem) {
+			/* the speedbrake is the fine energy control (the altitude profile is the coarse one); closed in the
+			 * maximum-L/D glide */
+			sb_t = s->low_e ? 0.0 : clampd(p->sb_nom + p->k_sbe * e_err, 0.0, p->sb_max);
+		} else if (s->mode == WR_OGS) {
 			/* a headwind costs ground covered and steepens the path through the air: fly faster by the headwind */
 			double hw = fmax(sqrt(fmax(in->vtas * in->vtas - hdot * hdot, 0.0)) - vg, 0.0);
 			double e = veas - (p->v_ref + p->k_wind * hw);
@@ -398,6 +602,23 @@ void WR_Step(WrState *s, const WrParams *p, const WrSensors *in, WrCommands *out
 			steer = clampd(castor, -10.0 * D2R, 10.0 * D2R) / (10.0 * D2R);
 			psd = p->k_p * (clampd(p->k_phi * (0.0 - ph), -p->p_max, p->p_max) - ps);
 			rsd = p->k_rg * (clampd(-(p->k_ys * y + p->k_yds * vy) - p->k_psis * in->psi, -0.1, 0.1) - rs);
+		} else if (taem) {
+			if (s->mode == WR_HAC) {
+				/* around the circle: the bank for the radius at this ground speed, plus radial error and rate */
+				double dx = x - s->x_hx, dy = y - s->side * p->r_hac, d = fmax(hypot(dx, dy), 1.0);
+				double rr = (dx * vx + dy * vy) / d;
+				phi_cmd = s->side * (atan(vg * vg / (G0 * p->r_hac)) + p->k_rad * (d - p->r_hac) + p->k_radd * rr);
+			} else {
+				double chi_t = atan2(s->ty - y, s->tx - x);
+				if (s->mode == WR_STURN)   /* fly 80 deg off the direct course, away from the HAC turn */
+					chi_t += s->sturn_dir * 80.0 * D2R;
+				phi_cmd = p->k_chi * wrap(chi_t - chi);
+			}
+			phi_cmd = clampd(phi_cmd, -p->phi_taem, p->phi_taem);
+			p_cmd = clampd(p->k_phi * (phi_cmd - ph), -p->p_taem, p->p_taem);
+			psd = p->k_p * (p_cmd - ps);
+			r_cmd = G0 * sin(ph) * cos(th) / v;
+			rsd = p->k_r * (r_cmd - rs) + p->k_beta * in->beta;
 		} else if (airborne) {
 			double lim = (h < p->h_low || s->mode == WR_FLARE) ? p->phi_max_low : p->phi_max;
 			if (s->mode == WR_FLARE)   /* nearly wings level at the touchdown */
@@ -508,4 +729,9 @@ void WR_Step(WrState *s, const WrParams *p, const WrSensors *in, WrCommands *out
 	out->ma = ma;
 	out->mde = mde;
 	out->alpha_cmd = alpha_cmd;
+	out->rtg = rtg;
+	out->e_ref = e_ref;
+	out->e_err = e_err;
+	out->n_cmd = n_cmd;
+	out->side = s->side;
 }

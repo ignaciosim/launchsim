@@ -9,6 +9,7 @@
 #include <math.h>
 #include <string.h>
 #include "sp_alg.h"
+#include "taem_geo.h"
 
 #define PI 3.14159265358979323846
 #define D2R (PI / 180.0)
@@ -63,67 +64,6 @@ static double alpha_for_cl(const SpParams *p, double cl, double mach)
 			hi = m;
 	}
 	return 0.5 * (lo + hi);
-}
-
-/* the reference profile (I-loads) at a range to go: altitude, its slope dh/dR, energy height; linear beyond the ends */
-static void ref_at(const SpParams *p, double R, double *h, double *dhdr, double *e)
-{
-	int k = 0;
-	double f;
-	while (k < SP_N_REF - 2 && R > p->ref_r[k + 1])
-		k++;
-	f = (R - p->ref_r[k]) / (p->ref_r[k + 1] - p->ref_r[k]);
-	*dhdr = (p->ref_h[k + 1] - p->ref_h[k]) / (p->ref_r[k + 1] - p->ref_r[k]);
-	/* the slope is blended towards the neighbouring segments' so that the sink-rate command has no steps at the
-	 * table's breakpoints (each step would kick the angle of attack) */
-	{
-		double fc = clampd(f, 0.0, 1.0);
-		if (fc < 0.5 && k > 0) {
-			double s0 = (p->ref_h[k] - p->ref_h[k - 1]) / (p->ref_r[k] - p->ref_r[k - 1]);
-			*dhdr = s0 + (*dhdr - s0) * (0.5 + fc);
-		} else if (fc >= 0.5 && k < SP_N_REF - 2) {
-			double s2 = (p->ref_h[k + 2] - p->ref_h[k + 1]) / (p->ref_r[k + 2] - p->ref_r[k + 1]);
-			*dhdr = *dhdr + (s2 - *dhdr) * (fc - 0.5);
-		}
-	}
-	*h = p->ref_h[k] + f * (p->ref_h[k + 1] - p->ref_h[k]);
-	*e = p->ref_e[k] + f * (p->ref_e[k + 1] - p->ref_e[k]);
-}
-
-/* HAC geometry for a side: the tangent point from (x, y), and the range to go along tangent + arc + final leg.
- * Runway frame x along the runway, y right; course chi = atan2(vy, vx); side +1 = centre right of the centreline,
- * flown as a right turn (chi increasing), exiting at (x_hx, 0) on course 0. */
-static double hac_range(const SpParams *p, double side, double x, double y, double *tx, double *ty, double *arc)
-{
-	double cx = p->x_hx, cy = side * p->r_hac, dx = x - cx, dy = y - cy, d = hypot(dx, dy), R = p->r_hac;
-	double b = atan2(dy, dx), a, best = 1e30, l = 0.0;
-	int k;
-	*tx = x;
-	*ty = y;
-	*arc = 0.0;
-	if (d <= R * 1.0001) {            /* inside the circle: treat as on it */
-		double chi = b + side * 0.5 * PI;
-		*arc = fmod(fmod(-side * chi, 2 * PI) + 2 * PI, 2 * PI);
-		return R * *arc - p->x_hx;
-	}
-	a = acos(R / d);
-	for (k = -1; k <= 1; k += 2) {
-		double px = cx + R * cos(b + k * a), py = cy + R * sin(b + k * a);
-		double chi = atan2(py - y, px - x);                  /* course from the vehicle to that point */
-		double chi_c = atan2(py - cy, px - cx) + side * 0.5 * PI;   /* course of the circle there, in the turn sense */
-		if (fabs(wrap(chi - chi_c)) < 0.1) {
-			double ar = fmod(fmod(-side * chi, 2 * PI) + 2 * PI, 2 * PI);
-			double len = hypot(px - x, py - y) + R * ar - p->x_hx;
-			if (len < best) {
-				best = len;
-				*tx = px;
-				*ty = py;
-				*arc = ar;
-				l = len;
-			}
-		}
-	}
-	return l;
 }
 
 void SP_Sizes(int *out)
@@ -347,15 +287,12 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 		s->de_i = p->de0;
 		if (s->mode == SP_ACQ) {
 			/* choose the side of the HAC: the one whose range to go best matches the energy on board */
-			double tx, ty, arc0, e = h + in->vtas * in->vtas / (2.0 * G0), r_e;
-			int k = 0;
-			while (k < SP_N_REF - 2 && e > p->ref_e[k + 1])
-				k++;
-			r_e = p->ref_r[k] + (e - p->ref_e[k]) / (p->ref_e[k + 1] - p->ref_e[k]) * (p->ref_r[k + 1] - p->ref_r[k]);
+			double tx, ty, arc0, e = h + in->vtas * in->vtas / (2.0 * G0);
+			double r_e = TG_RangeForEnergy(p->ref_r, p->ref_e, SP_N_REF, e);
 			if (p->hac_side != 0.0)
 				s->side = p->hac_side > 0 ? 1.0 : -1.0;
 			else
-				s->side = fabs(hac_range(p, 1.0, x, y, &tx, &ty, &arc0) - r_e) <= fabs(hac_range(p, -1.0, x, y, &tx, &ty, &arc0) - r_e)
+				s->side = fabs(TG_HacRange(p->x_hx, p->r_hac, 1.0, x, y, &tx, &ty, &arc0) - r_e) <= fabs(TG_HacRange(p->x_hx, p->r_hac, -1.0, x, y, &tx, &ty, &arc0) - r_e)
 				        ? 1.0 : -1.0;
 		}
 		s->init = 1;
@@ -377,12 +314,10 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 		double hh, dh, vh = sqrt(fmax(v * v - hdot * hdot, 1.0)), tan_len, fac_t = 1.0, fac_f, ux, uy;
 		/* air velocity: body axes from alpha and beta, rotated into the runway frame by the attitude (in a steep bank at
 		 * high alpha the velocity is far from the nose's heading) */
-		double ca = cos(a), sa = sin(a), cb = cos(in->beta), sbt = sin(in->beta);
-		double ub = v * ca * cb, vb = v * sbt, wb = v * sa * cb;
-		double cf = cos(ph), sf = sin(ph), ct = cos(th), st = sin(th), cp = cos(in->psi), sp = sin(in->psi);
-		double ax = ct * cp * ub + (sf * st * cp - cf * sp) * vb + (cf * st * cp + sf * sp) * wb;
-		double ay = ct * sp * ub + (sf * st * sp + cf * cp) * vb + (cf * st * sp - sf * cp) * wb;
-		double wx = vx - ax, wy = vy - ay, kf = clampd(dt / p->tau_wind, 0.0, 1.0);
+		double ax, ay, wx, wy, kf = clampd(dt / p->tau_wind, 0.0, 1.0);
+		TG_AirVelocity(v, a, in->beta, ph, th, in->psi, &ax, &ay);
+		wx = vx - ax;
+		wy = vy - ay;
 		if (in->t - s->t_mode < 1e-9 && s->mode == SP_ACQ && s->wind[0] == 0.0 && s->wind[1] == 0.0) {
 			s->wind[0] = wx;
 			s->wind[1] = wy;
@@ -391,12 +326,10 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 		s->wind[1] += kf * (wy - s->wind[1]);
 		fac_f = clampd(vh / (vh + s->wind[0]), 0.7, 1.6);    /* headwind along the runway = -wind x */
 		if (s->mode == SP_HAC) {
-			double dx = x - p->x_hx, dy = y - s->side * p->r_hac;
-			double chi_c = atan2(dy, dx) + s->side * 0.5 * PI;
-			arc = fmod(fmod(-s->side * chi_c, 2 * PI) + 2 * PI, 2 * PI);
+			arc = TG_HacArc(p->x_hx, p->r_hac, s->side, x, y);
 			tan_len = 0.0;
 		} else {
-			double r0 = hac_range(p, s->side, x, y, &s->tx, &s->ty, &arc);
+			double r0 = TG_HacRange(p->x_hx, p->r_hac, s->side, x, y, &s->tx, &s->ty, &arc);
 			tan_len = fmax(r0 - p->r_hac * arc + p->x_hx, 0.0);
 			if (tan_len > 1.0) {
 				ux = (s->tx - x) / tan_len;
@@ -405,7 +338,7 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 			}
 		}
 		rtg = tan_len * fac_t + p->r_hac * arc - p->x_hx * fac_f;   /* range to go through the air [m] */
-		ref_at(p, rtg, &hh, &dh, &e_ref);
+		TG_RefAt(p->ref_r, p->ref_h, p->ref_e, SP_N_REF, rtg, &hh, &dh, &e_ref);
 		/* the outer glideslope will want v_ref plus the headwind (k_wind): ask for that energy too */
 		{
 			double dv = p->k_wind * fmax(-s->wind[0], 0.0);
@@ -486,7 +419,7 @@ void SP_Step(SpState *s, const SpParams *p, const SpSensors *in, SpCommands *out
 	if (taem) {
 		/* follow the reference altitude for the range to go; the lift the path needs gives the angle of attack */
 		double dhdr, ee, ga, ga_cmd, gdot, n, cl, a_lo, f;
-		ref_at(p, rtg, &href, &dhdr, &ee);
+		TG_RefAt(p->ref_r, p->ref_h, p->ref_e, SP_N_REF, rtg, &href, &dhdr, &ee);
 		hdot_cmd = -vg * dhdr + clampd(p->k_hh * (href - h), -p->hdot_lim, p->hdot_lim);
 		if (in->qbar > p->qbar_hi)          /* too fast for the structure or the heating: climb a little */
 			hdot_cmd += p->k_qb * (in->qbar - p->qbar_hi);

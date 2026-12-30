@@ -100,7 +100,8 @@ def law(S, P, x, xc, cmd, sas=None):
 	e = cmd[0] - q
 	sas = p.sas if sas is None else sas
 	de = de_i + p.k_q * e / mde - ((ma - p.ma_des) / mde * a if sas > 0.5 else 0.0)
-	zal = max(qb * p.sref * p.cl_alpha / (p.mass * Vt), 0.3)
+	cla = max((tab(p.c_lift, a + math.radians(2), M) - tab(p.c_lift, a - math.radians(2), M)) / math.radians(4), 1.0)
+	zal = max(qb * p.sref * cla / (p.mass * Vt), 0.3)
 	if sas > 0.5:                                         # command model (wr_alg.c)
 		de += -p.ma_des * a_m / mde
 	dxc = np.array([p.ki_q * e / mde, cmd[0] - zal * a_m])
@@ -272,7 +273,9 @@ def step(S, P, cmd, t_end=3.0, delay=0, sas=None):
 
 def rate_limit_recovery(S, P, rate, a_max=20.0):
 	"""largest initial angle-of-attack disturbance [deg] the pitch loop brings back with actuators limited to rate
-	[deg/s] (nonlinear in the rate limit only: the plant and the law are the linear ones)"""
+	[deg/s] (nonlinear in the rate limit only: the plant and the law are the linear ones). Brought back: no divergence,
+	and the disturbance at least halved after 4 s. (Halved, not gone: the law holds the attitude, so the angle of
+	attack returns only as the flight path bends, at Z_alpha = qbar S CL_alpha / (m V): 0.2 1/s at Mach 1 and 2.5 kPa.)"""
 	Ac, Bc = P["A"], P["B"]
 	Kx, Kxc, Kc, Lx, Lxc, Lc = law_matrices(S, P)
 	lam = V.ACT["lag"]
@@ -294,7 +297,7 @@ def rate_limit_recovery(S, P, rate, a_max=20.0):
 			xc = xc + (Lx @ x + Lxc @ xc) * DT
 			if abs(x[2]) > Vk * 0.6 or abs(x[4]) > 3:
 				return False
-		return abs(x[2]) < Vk * math.radians(0.5) and abs(x[4]) < 0.02
+		return abs(x[2]) < Vk * math.radians(max(0.5, 0.5 * da)) and abs(x[4]) < 0.02
 	lo, hi = 0.0, a_max
 	if recovers(hi):
 		return hi
@@ -343,11 +346,111 @@ def analyse(S, verbose=True):
 	return rows
 
 
+TAEM_Q = 3500.0                   # the TAEM reference's dynamic pressure (lv/wr_taem.py)
+TAEM_MACH = (2.8, 2.5, 2.2, 2.0, 1.8, 1.6, 1.4, 1.2, 1.0, 0.9, 0.7, 0.5)
+
+
+def h_for_qbar(q, M):
+	lo, hi = 0.0, 60000.0
+	for _ in range(60):
+		h = 0.5 * (lo + hi)
+		rho, a = V.isa(h)
+		lo, hi = (h, hi) if 0.5 * rho * (M * a) ** 2 > q else (lo, h)
+	return h
+
+
+def analyse_taem(S, verbose=True, S_nofloor=None):
+	"""the same loops along the TAEM reference (constant dynamic pressure, Mach 2.8 to 0.5): the plant changes by an order
+	of magnitude, the scheduled law keeps the closed loop nearly the same; where the elevons are too weak, the floor on
+	the effectiveness the gains divide by (mde_min) trades bandwidth for actuator rate"""
+	rows = []
+	for M in TAEM_MACH:
+		h = h_for_qbar(TAEM_Q, M)
+		Vk = M * V.isa(h)[1]
+		P = plant(S, Vk, h)
+		ol = np.linalg.eigvals(P["A"][np.ix_(range(8), range(8))])
+		A, _ = closed_loop(S, P)
+		m = [margins(S, P, ch) for ch in range(3)]
+		g = [gain_range(S, P, ch) for ch in range(3)]
+		# the onboard elevon power [rad/s^2 per deg], from the set-up whose floor (0.05) is below every value here
+		mde, _ = (S_nofloor or S).fsw.schedule(TAEM_Q, math.radians(P["alpha"]), M)
+		row = dict(M=M, h=h, P=P, ol=ol, cl=poles(A), m=m, g=g, mde=mde, up=max(ol.real),
+		           rl60=rate_limit_recovery(S, P, 60.0), rl30=rate_limit_recovery(S, P, 30.0))
+		if S_nofloor is not None:
+			row["rl60_nofloor"] = rate_limit_recovery(S_nofloor, P, 60.0)
+			row["pm_nofloor"] = margins(S_nofloor, P, 0)["pm"]
+			row["wc_nofloor"] = margins(S_nofloor, P, 0)["wc"]
+		rows.append(row)
+		if verbose:
+			print("Mach %.1f (%4.1f km, %3.0f m/s) alpha %4.1f elevon %5.1f | airframe: pitch pole %+.2f, elevon %.3f rad/s^2/deg | "
+			      "pitch PM %2.0f at %4.1f rad/s, DM %3.0f ms, GM %+.1f/%+.1f dB | roll PM %2.0f | yaw PM %2.0f, GM +%.1f dB | "
+			      "upset recovered %4.1f (60 deg/s) %4.1f (30)%s" % (
+				M, h / 1e3, Vk, P["alpha"], P["de"], row["up"], abs(mde), m[0]["pm"], m[0]["wc"], 1000 * m[0]["dm"],
+				20 * math.log10(g[0][0]), 20 * math.log10(g[0][1]), m[1]["pm"], m[2]["pm"], 20 * math.log10(g[2][1]), row["rl60"], row["rl30"],
+				"" if S_nofloor is None else " | no floor: PM %2.0f at %4.1f rad/s, upset %4.1f" % (row["pm_nofloor"], row["wc_nofloor"],
+				                                                                                       row["rl60_nofloor"])), flush=True)
+	return rows
+
+
+def figure_taem(rows, path):
+	import matplotlib
+	matplotlib.use("Agg")
+	import matplotlib.pyplot as plt
+	fig, ax = plt.subplots(1, 3, figsize=(15, 4.6))
+	Ms = [r["M"] for r in rows]
+	a0 = ax[0]
+	a0.plot(Ms, [r["up"] for r in rows], "o-", color="#c0392b", lw=2, label="airframe's pitch pole (> 0: unstable) [1/s]")
+	a0.plot(Ms, [10 * abs(r["mde"]) for r in rows], "s-", color="#257de0", lw=2, label="elevon power [0.1 rad/s\u00b2 per deg]")
+	a0.axhline(0, color="k", lw=0.8)
+	a0.axhline(1.5, color="#257de0", lw=0.8, ls=":")
+	a0.annotate("", (2.4, 1.48), (2.0, 0.75), arrowprops=dict(arrowstyle="->", color="#257de0", lw=0.6))
+	a0.text(2.15, 0.35, "floor of the elevon power\nthe gains divide by", fontsize=8, color="#257de0", ha="left")
+	a0.set_xlabel("Mach (along the 3.5 kPa reference)")
+	a0.set_title("the plant along TAEM")
+	a0.legend(fontsize=8)
+	a0.grid(alpha=0.3)
+	a0.invert_xaxis()
+	a1 = ax[1]
+	for ch, (name, c) in enumerate(zip(("pitch", "roll", "yaw"), ("#257de0", "#f47230", "#00b894"))):
+		a1.plot(Ms, [r["m"][ch]["pm"] for r in rows], "o-", color=c, lw=2, label="%s: phase margin [deg]" % name)
+	a1.plot(Ms, [1000 * r["m"][0]["dm"] for r in rows], "s--", color="#257de0", lw=1, label="pitch: delay margin [ms]")
+	if "pm_nofloor" in rows[0]:
+		a1.plot(Ms, [r["pm_nofloor"] for r in rows], "x:", color="#257de0", lw=1, label="pitch PM without the floor")
+	a1.axhline(45, color="#888", lw=0.8)
+	a1.set_ylim(0, 160)
+	a1.set_xlabel("Mach")
+	a1.set_title("margins along TAEM (loop at a time)")
+	a1.legend(fontsize=7.5)
+	a1.grid(alpha=0.3)
+	a1.invert_xaxis()
+	a2 = ax[2]
+	a2.plot(Ms, [r["rl60"] for r in rows], "o-", color="#191919", lw=2, label="60 deg/s actuators")
+	a2.plot(Ms, [r["rl30"] for r in rows], "o-", color="#888888", lw=2, label="30 deg/s actuators")
+	if "rl60_nofloor" in rows[0]:
+		a2.plot(Ms, [r["rl60_nofloor"] for r in rows], "x:", color="#191919", lw=1, label="60 deg/s, without the floor")
+	a2.set_xlabel("Mach")
+	a2.set_ylabel("largest alpha disturbance recovered [deg]")
+	a2.set_title("rate-limited recovery along TAEM")
+	a2.legend(fontsize=8)
+	a2.grid(alpha=0.3)
+	a2.invert_xaxis()
+	fig.tight_layout()
+	fig.savefig(path, dpi=110)
+	print("written", path)
+
+
 def main():
 	ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 	ap.add_argument("--fig", default=os.path.join(V.ROOT, "docs", "waverider_control.png"))
 	ap.add_argument("--no-fig", action="store_true")
+	ap.add_argument("--taem", action="store_true", help="the TAEM envelope instead (docs/waverider_taem_control.png)")
 	a = ap.parse_args()
+	if a.taem:
+		S = Setup()
+		rows = analyse_taem(S, S_nofloor=Setup({"mde_min": 0.05}))
+		if not a.no_fig:
+			figure_taem(rows, os.path.join(V.ROOT, "docs", "waverider_taem_control.png"))
+		return
 	S = Setup()
 	rows = analyse(S)
 	print("rate-limit check (largest alpha disturbance recovered, deg):")

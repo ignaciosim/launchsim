@@ -71,9 +71,9 @@ def fig_nominal(A, path):
 	ax.plot(C["x"] / 1000, C["h"], color=INK, lw=2)
 	air = C["mode"] <= MODES.index("IGS")
 	ax.plot(C["x"][air] / 1000, C["h_ref"][air], color=BLUE, lw=1, ls="--")
-	for m, name, off in ((0, "outer glideslope 18 deg, 110 m/s on the speedbrake", (40, -30)), (1, "pre-flare (2 km circle)", (-170, -18)),
-	                     (2, "inner glideslope 4.5 deg: speed profile on the speedbrake", (-330, 55)), (3, "flare", (40, 30))):
-		k = np.where(C["mode"] == m)[0]
+	for m, name, off in (("OGS", "outer glideslope 18 deg, 110 m/s on the speedbrake", (40, -30)), ("PREFLARE", "pre-flare (2 km circle)", (-170, -18)),
+	                     ("IGS", "inner glideslope 4.5 deg: speed profile on the speedbrake", (-330, 55)), ("FLARE", "flare", (40, 30))):
+		k = np.where(C["mode"] == MODES.index(m))[0]
 		if len(k):
 			ax.annotate(name, (C["x"][k[0]] / 1000, C["h"][k[0]]), xytext=off, textcoords="offset points", fontsize=9, color=INK,
 			            arrowprops=dict(arrowstyle="-", color=INK2, lw=0.6))
@@ -82,7 +82,7 @@ def fig_nominal(A, path):
 	ax.set_ylabel("height [m]", fontsize=9, color=INK2)
 	ax.set_title("The nominal approach from 3 km (dashed: the reference profile)", fontsize=10.5, color=INK, loc="left")
 	_style(ax)
-	t0 = C["t"][np.where(C["mode"] == 1)[0][0]] - 8
+	t0 = C["t"][np.where(C["mode"] == MODES.index("PREFLARE"))[0][0]] - 8
 	td = C["t"][np.where(C["wow_main"] > 0)[0][0]] - t0
 	k = (C["t"] >= t0) & (C["t"] <= t0 + td + 4.0)            # to 4 s after the touchdown: the control story
 	t = C["t"][k] - t0
@@ -102,8 +102,8 @@ def fig_nominal(A, path):
 		for name, label, colr in series:
 			y = C[name][k]
 			if name == "alpha_cmd_deg":
-				y = np.where(C["mode"][k] >= 1, y, np.nan)
-				y = np.where(C["mode"][k] <= 3, y, np.nan)
+				y = np.where(C["mode"][k] >= MODES.index("PREFLARE"), y, np.nan)
+				y = np.where(C["mode"][k] <= MODES.index("FLARE"), y, np.nan)
 			a.plot(t, y, color=colr, lw=1.6 if colr == INK else 1.3, label=label)
 		a.axvline(td, color=INK2, lw=0.6, ls=":")
 		a.set_title(title, fontsize=9.5, color=INK, loc="left")

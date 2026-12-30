@@ -1,5 +1,6 @@
-/* wr_alg.h -- the waverider's flight software for the approach and landing (step 20): guidance, control laws, control
- * allocation, landing-gear and ground sequencing. C99, no dependency on the simulator.
+/* wr_alg.h -- the waverider's flight software from Mach 2.5 to the stop: terminal-area energy management (TAEM, step
+ * 21), approach and landing (step 20). Guidance, control laws, control allocation, landing-gear and ground sequencing.
+ * C99, no dependency on the simulator; the TAEM geometry is shared with the HL-20 (taem_geo.c).
  *
  * The vehicle (chapter 23) is unstable in pitch below Mach ~2: its centre of gravity is 6 % of the length behind the
  * subsonic neutral point, and a disturbance in angle of attack doubles in 0.13-0.21 s. Its Dutch roll is lightly
@@ -18,7 +19,12 @@
  *   speed:  the two rudders split as a speedbrake; the split always yields to yaw control.
  *   priority: pitch first (the airframe diverges without it), then roll, then yaw, then the speedbrake.
  *
- * Guidance (the HL-20's, chapter 15, retuned): steep outer glideslope at constant speed on the speedbrake, circular
+ * TAEM guidance (the HL-20's, chapter 15, with this vehicle's own reference profile): fly to the tangent point of a
+ * heading-alignment circle, around it onto the extended centreline; altitude against range to go from a reference
+ * computed on the ground, the angle of attack from the onboard lift table; S-turns when the energy is too high, the
+ * glide of maximum L/D when it is too low; the speedbrake on the energy error.
+ *
+ * Approach and landing guidance (the HL-20's, chapter 14, retuned): steep outer glideslope at constant speed on the speedbrake, circular
  * pre-flare, shallow inner glideslope, exponential flare on main-gear height, derotation, rollout with nose-wheel
  * steering and an autobrake. Runway frame: x along the runway from the threshold, y right, h up.
  */
@@ -27,9 +33,10 @@
 
 #define WR_N_SURF 5        /* ell elr bf rul rur [deg]: flaps trailing edge down positive, rudders trailing edge left */
 #define WR_N_A 17          /* onboard aerodynamic tables: alpha -4, -2, ... 28 deg */
-#define WR_N_M 4           /*                         x Mach 0.2, 0.4, 0.6, 0.8 */
+#define WR_N_M 10          /*                         x Mach 0.2, 0.4, 0.6, 0.8, 0.95, 1.1, 1.5, 2.0, 2.5, 3.0 */
+#define WR_N_REF 16        /* TAEM reference profile: points */
 
-enum { WR_OGS, WR_PREFLARE, WR_IGS, WR_FLARE, WR_DEROTATE, WR_ROLLOUT, WR_STOPPED };
+enum { WR_ACQ, WR_STURN, WR_HAC, WR_OGS, WR_PREFLARE, WR_IGS, WR_FLARE, WR_DEROTATE, WR_ROLLOUT, WR_STOPPED };
 
 typedef struct {
 	double t;
@@ -51,6 +58,8 @@ typedef struct {
 	/* telemetry */
 	double h_ref, hdot_cmd, gam_cmd, gam, q_cmd, phi_cmd, p_cmd, r_cmd, de, de_i, de_q, de_a, da, dr, sb, bf, v_eas, h_mg;
 	double ma, mde, alpha_cmd;        /* onboard pitch stiffness [1/s^2] and elevon effectiveness [rad/s^2 per deg] */
+	double rtg, e_ref, e_err, n_cmd, side;   /* TAEM: range to go [m], energy height reference and error [m], load
+	                                            factor commanded, HAC side */
 } WrCommands;
 
 typedef struct {
@@ -98,6 +107,30 @@ typedef struct {
 	double derot_rate, elev_rollout, decel, k_brake, ki_brake, k_ys, k_yds, k_psis, k_rg, k_nws;
 	double qbar_min;
 	double tau_rdot;                   /* filter on the measured yaw acceleration (ground roll compensation) [s] */
+	/* ---- TAEM (step 21) ---- */
+	double taem;                       /* 1: start in TAEM (ACQ); 0: start on the outer glideslope */
+	double ref_r[WR_N_REF], ref_h[WR_N_REF], ref_e[WR_N_REF];   /* I-loads: range to go [m] (ascending), altitude [m],
+	                                                               energy height h + V^2/2g [m] */
+	double r_hac, x_hx, hac_side;      /* HAC radius [m], exit point on the extended centreline [m], side (+1 right, -1
+	                                      left, 0: choose at the start from the energy) */
+	double phi_taem, k_chi, k_rad, k_radd;   /* bank limit [rad]; course gain; HAC radial gains [rad/m, rad s/m] */
+	double k_hh, hdot_lim, k_gt, n_max;      /* altitude -> sink-rate gain [1/s], its limit [m/s], path gain [1/s], load
+	                                            factor limit */
+	double k_al, alpha_hi, alpha_lo;   /* angle-of-attack term [1/s]; the band TAEM flies in [rad] */
+	double qbar_lo, qbar_hi, k_qb;     /* dynamic-pressure guards [Pa], and how hard they push the sink rate [m/s per Pa] */
+	double sb_nom, k_sbe;              /* speedbrake on the energy: nominal [deg], gain [deg per m of energy height] */
+	double de_sturn, de_sturn_off, de_low;   /* S-turn on / off at this energy excess [m]; max-L/D glide below this
+	                                            deficit [m] (both widen beyond 40 km to go) */
+	double t_lead_hac;                 /* lead for the roll into the HAC [s] */
+	double sb0;                        /* speedbrake at the TAEM interface [deg] */
+	double p_taem;                     /* roll-rate limit in TAEM [rad/s] */
+	double tau_wind;                   /* wind estimate filter time constant [s] */
+	double dn_max;                     /* the path loop's incremental load factor limit [g]: at Mach 2.5 a flight-path
+	                                      gain of 0.5 1/s asks for 40 g per radian, so the demand is limited in g */
+	double q_taem;                     /* pitch-rate limit in TAEM [rad/s] */
+	double x_mep, f_mep, de_mep, r_mep; /* minimum entry point: its HAC exit [m]; taken when the energy is short by more
+	                                       than f_mep of the energy still to lose plus de_mep [m], inside r_mep [m] */
+	double alpha_mld[WR_N_M];          /* angle of attack of maximum L/D, trimmed, by Mach [rad] */
 } WrParams;
 
 typedef struct {
@@ -109,6 +142,11 @@ typedef struct {
 	double g1;                         /* outer glideslope over the ground, chosen at OGS entry from the wind [rad] */
 	int ogs_ready;
 	double r_prev, rdot_f;              /* yaw rate at the previous cycle [rad/s], filtered yaw acceleration [rad/s^2] */
+	double side, tx, ty, sturn_dir;     /* TAEM: HAC side, tangent point [m], S-turn direction */
+	int low_e;                          /* in the maximum-L/D glide */
+	double wind[2];                     /* wind estimate, runway frame [m/s] */
+	int mep;                            /* the HAC moved to the minimum entry point */
+	double x_hx;                        /* the HAC exit in use [m]: x_hx, or x_mep */
 } WrState;
 
 void WR_Sizes(int *out);               /* sizeof WrSensors, WrCommands, WrParams, WrState */

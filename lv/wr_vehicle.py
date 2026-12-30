@@ -1131,8 +1131,23 @@ def static_derivs(T, M, alpha, cg, Re=1e7, defl=None):
 
 
 def isa(h):
-	T_ = 288.15 - 0.0065 * min(h, 11000.0)
-	p = 101325.0 * (T_ / 288.15) ** 5.2559 if h <= 11000 else 22632.0 * math.exp(-(h - 11000.0) / 6341.6)
+	"""US 1976 standard atmosphere to 47 km (as JSBSim's): density [kg/m^3], speed of sound [m/s]. (Up to step 20 it
+	stopped at the 11-20 km isothermal layer, which was all the landing needed; TAEM starts at 34 km, where the air is
+	14 K warmer than that layer.)"""
+	if h <= 11000.0:
+		T_ = 288.15 - 0.0065 * h
+		p = 101325.0 * (T_ / 288.15) ** 5.2559
+	elif h <= 20000.0:
+		T_ = 216.65
+		p = 22632.0 * math.exp(-(h - 11000.0) / 6341.6)
+	elif h <= 32000.0:
+		T_ = 216.65 + 0.001 * (h - 20000.0)
+		p = 22632.0 * math.exp(-9000.0 / 6341.6) * (T_ / 216.65) ** -34.1632
+	else:
+		T32 = 228.65
+		p32 = 22632.0 * math.exp(-9000.0 / 6341.6) * (T32 / 216.65) ** -34.1632
+		T_ = T32 + 0.0028 * (h - 32000.0)
+		p = p32 * (T_ / T32) ** -12.2011
 	return p / (287.053 * T_), math.sqrt(1.4 * 287.053 * T_)
 
 
