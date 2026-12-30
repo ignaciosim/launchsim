@@ -2,16 +2,18 @@
 #include <math.h>
 #include <string.h>
 #include "sp_ent.h"
+#include "ent_common.h"
 
 #define PI 3.14159265358979323846
 #define D2R (PI / 180.0)
-#define RE 6371000.0           /* spherical Earth for the range to go [m] */
+#define RE EC_RE                /* spherical Earth for the range to go [m] */
 #define MU 3.986004418e14
 #define G0 9.80665
 #define OMEGA_E 7.292115e-5    /* Earth's rotation [rad/s] */
 
 static double clampd(double x, double lo, double hi) { return x < lo ? lo : (x > hi ? hi : x); }
 static double wrap(double a) { return atan2(sin(a), cos(a)); }
+
 
 static double interp(double x, const double *xs, const double *ys, int n)
 {
@@ -171,147 +173,42 @@ void SE_Init(SeState *s)
 	s->t_prev = -1.0;
 }
 
-/* slew: the body rate that turns the body toward a desired attitude (desired x and z axes in NED), about the
- * eigenaxis, at k x angle up to wmax; returns the angle left [rad]. C: body -> NED */
-static double slew(double C[3][3], const double *xd, const double *zd, double k, double wmax, double *wc)
-{
-	double yd[3] = {zd[1] * xd[2] - zd[2] * xd[1], zd[2] * xd[0] - zd[0] * xd[2], zd[0] * xd[1] - zd[1] * xd[0]};
-	double R[3][3], q0, q[3], n, ang;
-	int i;
-	for (i = 0; i < 3; i++) {                       /* R = C^T D: the desired axes in body coordinates (columns) */
-		R[i][0] = C[0][i] * xd[0] + C[1][i] * xd[1] + C[2][i] * xd[2];
-		R[i][1] = C[0][i] * yd[0] + C[1][i] * yd[1] + C[2][i] * yd[2];
-		R[i][2] = C[0][i] * zd[0] + C[1][i] * zd[1] + C[2][i] * zd[2];
-	}
-	q0 = 0.5 * sqrt(fmax(1.0 + R[0][0] + R[1][1] + R[2][2], 0.0));
-	if (q0 > 0.1) {
-		q[0] = (R[2][1] - R[1][2]) / (4.0 * q0);
-		q[1] = (R[0][2] - R[2][0]) / (4.0 * q0);
-		q[2] = (R[1][0] - R[0][1]) / (4.0 * q0);
-	} else {                                        /* near 180 deg: the axis from the largest diagonal term */
-		int a = (R[0][0] >= R[1][1] && R[0][0] >= R[2][2]) ? 0 : (R[1][1] >= R[2][2] ? 1 : 2), b = (a + 1) % 3, c = (a + 2) % 3;
-		double qa = 0.5 * sqrt(fmax(1.0 + R[a][a] - R[b][b] - R[c][c], 1e-12));
-		q[a] = qa;
-		q[b] = (R[b][a] + R[a][b]) / (4.0 * qa);
-		q[c] = (R[c][a] + R[a][c]) / (4.0 * qa);
-		q0 = (R[c][b] - R[b][c]) / (4.0 * qa);
-		if (q0 < 0.0) {
-			q0 = -q0;
-			for (i = 0; i < 3; i++)
-				q[i] = -q[i];
-		}
-	}
-	n = sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
-	ang = 2.0 * atan2(n, q0);
-	for (i = 0; i < 3; i++)
-		wc[i] = n > 1e-9 ? q[i] / n * fmin(k * ang, wmax) : 0.0;
-	return ang;
-}
-
-static void unit(double *a)
-{
-	double n = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-	if (n > 1e-12) {
-		a[0] /= n;
-		a[1] /= n;
-		a[2] /= n;
-	}
-}
-
-static void jets(SeState *s, const SeParams *p, const double *tj, const double *ew, double dt, double *on)
-{
-	int ax, j;
-	for (j = 0; j < SE_N_JET; j++)
-		on[j] = 0.0;
-	for (ax = 0; ax < 3; ax++) {
-		int g = 2 * ax + (tj[ax] < 0.0), go = 2 * ax + (tj[ax] >= 0.0), pr;
-		double cap = 0.0;
-		if (fabs(ew[ax]) < p->db_rate) {          /* inside the rate deadband: no firing on this axis */
-			s->resid[2 * ax] = s->resid[2 * ax + 1] = 0.0;
-			continue;
-		}
-		s->resid[go] = 0.0;
-		s->resid[g] += fabs(tj[ax]) * dt;
-		for (pr = 0; pr < 2; pr++) {               /* primary pair, then the second pair */
-			int a = p->grp[g][2 * pr], b = p->grp[g][2 * pr + 1];
-			double tq, t_on;
-			if (a < 0 || b < 0)
-				continue;
-			tq = fabs(p->jet_m[a][ax] + p->jet_m[b][ax]);
-			cap += tq * dt;
-			if (tq <= 0.0 || s->resid[g] < tq * p->t_min_on)
-				break;
-			t_on = fmin(s->resid[g] / tq, dt);
-			on[a] += t_on;
-			on[b] += t_on;
-			s->resid[g] -= tq * t_on;
-			if (t_on < dt)
-				break;
-		}
-		s->resid[g] = fmin(s->resid[g], cap);      /* no wind-up beyond one cycle of full authority */
-	}
-	for (j = 0; j < SE_N_JET; j++)
-		on[j] = fmin(on[j], dt);
-}
-
 void SE_Step(SeState *s, const SeParams *p_in, const SeSensors *in, SeCommands *out)
 {
 	SeParams pm = *p_in;                           /* the parameters, with the current mass estimate */
 	const SeParams *p = &pm;
 	double dt = s->t_prev < 0.0 ? 1.0 / 60.0 : clampd(in->t - s->t_prev, 1e-4, 0.1);
-	double cf = cos(in->phi), sf = sin(in->phi), ct = cos(in->theta), st = sin(in->theta), cp = cos(in->psi), sp = sin(in->psi);
-	/* body -> NED */
-	double C[3][3] = {{ct * cp, sf * st * cp - cf * sp, cf * st * cp + sf * sp},
-	                  {ct * sp, sf * st * sp + cf * cp, cf * st * sp - sf * cp},
-	                  {-st, sf * ct, cf * ct}};
-	double vb[3], vh[3], vn[3], V, alpha, beta, drag, lift, lv[3], r, g, hdot, gam, chi, sigma, qbar, cd, heat;
-	double lat_t, lon_t, dlon, d, az, range, dpsi, tq[3], ew[3], wc[3], tj[3], on[SE_N_JET], geff, vei, vrot;
+	double C[3][3];
+	EcAir air;
+	const double *vh, *vn;
+	double V, alpha, beta, drag, lift, r, g, hdot, gam, chi, sigma, qbar, cd, heat;
+	double d, az, range, dpsi, tq[3], ew[3], wc[3], tj[3], on[SE_N_JET], geff, vei, vrot;
 	int i, j;
 	memset(out, 0, sizeof(*out));
 	s->t_prev = in->t;
 	if (!s->init)
 		s->mass = p_in->mass;
 	pm.mass = s->mass;
-	for (i = 0; i < 3; i++)
-		vb[i] = C[0][i] * in->v_ned[0] + C[1][i] * in->v_ned[1] + C[2][i] * in->v_ned[2];
-	V = fmax(sqrt(vb[0] * vb[0] + vb[1] * vb[1] + vb[2] * vb[2]), 1.0);
-	for (i = 0; i < 3; i++) {
-		vh[i] = vb[i] / V;
-		vn[i] = in->v_ned[i] / V;
-	}
-	alpha = atan2(vb[2], vb[0]);
-	beta = asin(clampd(vh[1], -1.0, 1.0));
-	drag = -(in->f_b[0] * vh[0] + in->f_b[1] * vh[1] + in->f_b[2] * vh[2]);
-	for (i = 0; i < 3; i++)
-		lv[i] = in->f_b[i] + drag * vh[i];
-	lift = sqrt(lv[0] * lv[0] + lv[1] * lv[1] + lv[2] * lv[2]);
+	EC_BodyToNed(in->phi, in->theta, in->psi, C);
+	EC_Air(C, in->v_ned, in->f_b, &air);
+	vh = air.vh;
+	vn = air.vn;
+	V = air.V;
+	alpha = air.alpha;
+	beta = air.beta;
+	drag = air.drag;
+	lift = air.lift;
+	gam = air.gam;
+	chi = air.chi;
+	sigma = air.sigma;
 	r = RE + in->h;
 	g = MU / (r * r);
 	hdot = -in->v_ned[2];
-	gam = asin(clampd(-vn[2], -1.0, 1.0));
-	chi = atan2(in->v_ned[1], in->v_ned[0]);
 	/* gravity less the centrifugal relief of the inertial horizontal speed (the Earth's rotation adds ~400 m/s
 	 * eastward at these latitudes: an entry is closer to orbital speed than its Earth-relative speed suggests) */
 	vei = in->v_ned[1] + OMEGA_E * r * cos(in->lat);
 	geff = g - (in->v_ned[0] * in->v_ned[0] + vei * vei) / r;
 	vrot = OMEGA_E * r * cos(in->lat) * sin(chi);
-	{   /* bank about the velocity vector: the lift direction (body -z) against the vertical plane through v */
-		double up[3] = {0.0, 0.0, -1.0}, uv = -vn[2], upp[3], er[3], zb[3], l[3], n1, zv;
-		for (i = 0; i < 3; i++)
-			upp[i] = up[i] - uv * vn[i];
-		n1 = fmax(sqrt(upp[0] * upp[0] + upp[1] * upp[1] + upp[2] * upp[2]), 1e-9);
-		for (i = 0; i < 3; i++)
-			upp[i] /= n1;
-		er[0] = vn[1] * upp[2] - vn[2] * upp[1];
-		er[1] = vn[2] * upp[0] - vn[0] * upp[2];
-		er[2] = vn[0] * upp[1] - vn[1] * upp[0];
-		for (i = 0; i < 3; i++)
-			zb[i] = -C[i][2];
-		zv = zb[0] * vn[0] + zb[1] * vn[1] + zb[2] * vn[2];
-		for (i = 0; i < 3; i++)
-			l[i] = zb[i] - zv * vn[i];
-		sigma = atan2(l[0] * er[0] + l[1] * er[1] + l[2] * er[2], l[0] * upp[0] + l[1] * upp[1] + l[2] * upp[2]);
-	}
 	cd = interp(alpha / D2R, p->a_tab, p->c_drag, SE_N_A);
 	qbar = p->mass * fmax(drag, 0.0) / (p->sref * cd);        /* dynamic pressure from the measured drag */
 	if (s->mode <= SE_BURN || in->h > p->h_pre)
@@ -320,11 +217,7 @@ void SE_Step(SeState *s, const SeParams *p_in, const SeSensors *in, SeCommands *
 	heat = p->k_sg * sqrt(2.0 * qbar / (V * V) / p->r_nose) * V * V * V;
 
 	/* range and heading error to the HAC exit */
-	lat_t = p->rw_lat + p->x_hx * cos(p->rw_hdg) / RE;
-	lon_t = p->rw_lon + p->x_hx * sin(p->rw_hdg) / (RE * cos(p->rw_lat));
-	dlon = lon_t - in->lon;
-	d = RE * acos(clampd(sin(in->lat) * sin(lat_t) + cos(in->lat) * cos(lat_t) * cos(dlon), -1.0, 1.0));
-	az = atan2(sin(dlon) * cos(lat_t), cos(in->lat) * sin(lat_t) - sin(in->lat) * cos(lat_t) * cos(dlon));
+	EC_Target(in->lat, in->lon, p->rw_lat, p->rw_lon, p->rw_hdg, p->x_hx, &d, &az);
 	range = d - p->r_taem;
 	dpsi = wrap(az - chi);
 
@@ -433,25 +326,25 @@ void SE_Step(SeState *s, const SeParams *p_in, const SeSensors *in, SeCommands *
 		if (s->mode == SE_ORBIT || s->mode == SE_BURN) {
 			/* burn attitude: nose against the inertial velocity, belly down */
 			double xd[3] = {-in->v_ned[0], -(in->v_ned[1] + OMEGA_E * r * cos(in->lat)), -in->v_ned[2]}, zd[3], dz;
-			unit(xd);
+			EC_Unit(xd);
 			dz = xd[2];
 			zd[0] = -dz * xd[0];
 			zd[1] = -dz * xd[1];
 			zd[2] = 1.0 - dz * xd[2];
-			unit(zd);
-			s->att_err = slew(C, xd, zd, p->k_att, p->w_slew, wc);
+			EC_Unit(zd);
+			s->att_err = EC_Slew(C, xd, zd, p->k_att, p->w_slew, wc);
 			s->i_alpha = 0.0;
 		} else if (s->mode == SE_PRE && s->slew) {
 			/* entry attitude: alpha from the profile about the Earth-relative velocity, wings level */
 			double up[3] = {0.0, 0.0, -1.0}, l[3], xd[3], zd[3], ca = cos(s->alpha_cmd), sa = sin(s->alpha_cmd), uv = -vn[2];
 			for (i = 0; i < 3; i++)
 				l[i] = up[i] - uv * vn[i];
-			unit(l);
+			EC_Unit(l);
 			for (i = 0; i < 3; i++) {
 				xd[i] = ca * vn[i] + sa * l[i];
 				zd[i] = sa * vn[i] - ca * l[i];
 			}
-			s->att_err = slew(C, xd, zd, p->k_att, p->w_slew, wc);
+			s->att_err = EC_Slew(C, xd, zd, p->k_att, p->w_slew, wc);
 			s->i_alpha = 0.0;
 			if (s->att_err < p->att_db)
 				s->slew = 0;
@@ -488,7 +381,7 @@ void SE_Step(SeState *s, const SeParams *p_in, const SeSensors *in, SeCommands *
 		tj[1] = tq[1] - tys;
 		tj[2] = tq[2] - tya;
 		if (s->mode != SE_DONE)
-			jets(s, p, tj, ew, dt, on);
+			EC_Jets(s->resid, p->grp, p->jet_m, SE_N_JET, p->db_rate, p->t_min_on, tj, ew, dt, on);
 		else
 			for (j = 0; j < SE_N_JET; j++)
 				on[j] = 0.0;
