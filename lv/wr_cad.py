@@ -178,13 +178,19 @@ def body_oml(tol=0.05):
 	"""the body: upper and lower surfaces fitted to the station grids, sewn along the leading edge, closed by the flat
 	base (built on the plane x = LENGTH from the free boundary the two surfaces leave), made a solid"""
 	GU, GL = body_grids()
+	return closed_solid(GU, GL, V.LENGTH, tol)
+
+
+def closed_solid(GU, GL, x_base, tol=0.05):
+	"""a solid from an upper and a lower point grid (stations x points, sharing their end points, the first row
+	collapsed to a point) and a flat base at x_base"""
 	sw = BRepBuilderAPI_Sewing(tol)
 	sw.Add(_grid_face(GU)), sw.Add(_grid_face(GL))
 	sw.Perform()
 	fb = ShapeAnalysis_FreeBounds(sw.SewedShape(), tol, False, False)
 	ex = TopExp_Explorer(fb.GetClosedWires(), TopAbs_WIRE)
 	base_wire = TopoDS.Wire_s(ex.Current())
-	pln = gp_Pln(gp_Pnt(V.LENGTH * MM, 0, 0), gp_Dir(1, 0, 0))
+	pln = gp_Pln(gp_Pnt(x_base * MM, 0, 0), gp_Dir(1, 0, 0))
 	sf = ShapeFix_Face(BRepBuilderAPI_MakeFace(pln, base_wire, True).Face())
 	sf.Perform()
 	sw2 = BRepBuilderAPI_Sewing(tol)

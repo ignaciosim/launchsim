@@ -148,7 +148,8 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [What the first solid model found (27.3)](#273-what-the-first-solid-model-found)
     - [The redesign: a waverider without the fold (27.4)](#274-the-redesign-a-waverider-without-the-fold)
     - [Opening the model in FreeCAD (27.5)](#275-opening-the-model-in-freecad)
-    - [What comes next (27.6)](#276-what-comes-next)
+    - [Step 2: what goes inside, first look (27.6)](#276-step-2-what-goes-inside-first-look)
+    - [What comes next (27.7)](#277-what-comes-next)
 
 ---
 
@@ -288,6 +289,7 @@ and it stops with an error if the library's data structures no longer match the 
 | `docs/wr_entry_sketches.py` | The waverider's avionics figures (26.9) |
 | `lv/wr_cad.py` | The waverider as a solid model (CadQuery): the outer mould line from the aerodynamic surfaces, its checks against them, `cad/*.step`, the figures of chapter 27 |
 | `lv/cad_render.py` | Off-screen VTK renders of the CAD models for the README |
+| `lv/wr_layout.py` | The waverider's inside (27.6): inner mould line, unit layouts, fit, clash and CG checks, figures |
 | `cad/` | STEP files of the waverider (open in FreeCAD or any CAD tool; millimetres, structural frame) |
 | `lv/spcfs.py` | The simulator's side of the cFS link: a drop-in replacement for the in-process flight software (`--cfs`) |
 | `lv/sp_chain_plot.py` | The figure of the whole chain from liftoff to the stop (17.5) |
@@ -6897,7 +6899,7 @@ flap, not a control problem, but the kind of error the model uncertainty must co
 Near the tips the body is thinner than the 3 cm flap: at the hinge line (x = 2.63 m) it is 2.0 cm thick at 0.43 m,
 and thinner than 3 cm from 0.420 m outward. That is why each elevon breaks through the upper surface in the pictures,
 on the step-18 shape and on the fold-free one alike. A hinge, its fitting and an actuator need depth, so the
-mechanisms step (27.6) will have to pull the elevon's outer end inboard, or taper the flap. Either way that changes
+mechanisms step (27.7) will have to pull the elevon's outer end inboard, or taper the flap. Either way that changes
 the elevon's area and moment arm, so it changes Lδa and Nδa, the two derivatives chapter 26 was built around (26.5).
 
 ### 27.4 The redesign: a waverider without the fold
@@ -6973,12 +6975,133 @@ there and open the file in FreeCAD (File → Open). Things worth doing with it:
 - **Measure** the depth at the avionics bay (x = 850 mm: 148.6 mm) or the elevon's outer end.
 - Hide `body` to see the flaps as the slabs of lower skin they are.
 
-### 27.6 What comes next
+### 27.6 Step 2: what goes inside (first look)
+
+Step 1 gave the outside. Step 2 asks whether the equipment in the mass budget (23.4) actually fits inside. It does
+this in two parts: first the **inner mould line** (IML), then the **arrangement** of the units inside it. Step 2 is still
+in progress. What follows is the first look, and it already changes the vehicle.
+
+**The inner mould line.** The skin and the thermal protection are taken out of the solid, station by station: each
+section's upper and lower curves move inward by their own thickness. The thicknesses below are ASSUMED; step 3 sizes them on the entry's heat:
+
+| Where | Thermal protection | Skin and frames | Total |
+|---|---|---|---|
+| Lower surface | 40 mm tiles | 12 mm | 52 mm |
+| Upper surface | 20 mm blankets | 12 mm | 32 mm |
+| Base | | 30 mm bulkhead | 30 mm |
+
+What is left is a solid of **0.166 m³, 56 % of the outside** (`lv/wr_layout.py`, valid OpenCASCADE solid). The
+inside does not start until **x = 0.49 m**. Ahead of that point the two skins meet.
+
+![The inner mould line inside the outer](docs/wr_layout_iml.png)
+
+*The inner mould line (orange) inside the outer (grey lines). The inside is a thin wedge at the front and a deep
+triangle at the back. From behind (bottom right) the cross-section is close to a triangle with its point up: the
+roof is the flat upper surface and the floor is the compression surface.*
+
+**Where the volume is.** The pictures say it, but the numbers say it more sharply. Of 167 litres:
+
+| Band (x from the nose) | 0.40–1.00 m | 1.00–1.50 m | 1.50–2.00 m | 2.00–2.50 m | 2.50–2.82 m |
+|---|---|---|---|---|---|
+| Volume inside | 2 l | 14 l | 33 l | 60 l | 57 l |
+| Of which at least 16 cm deep | 0 l | 1 l | 21 l | 50 l | 52 l |
+
+Seventy percent of the inside lies aft of x = 2.0 m, which is aft of the CG at 1.75 m. The centroid of the volume is
+at **x = 2.20 m**. Counting only the volume deep enough for a tank or a wheel (12 cm or more), it is at 2.30 m. At the
+avionics bay of the mass budget (x = 0.85 m) the inside is a lens 6.4 cm deep and 20 cm wide.
+
+![Cross-sections and the depth map](docs/wr_layout_sections.png)
+
+*Top: cross-sections at five stations, the outer mould line in grey and the inner in orange. Bottom: the depth of
+the inside seen from above, the volume of each band, and the outlines of the units of layout 1 (red: does not fit).
+The dashed line is the CG.*
+
+**Layout 1: the units where the budget put them.** The mass budget (23.4) gave every item a position, chosen to
+balance the vehicle at 61.5 % with no ballast. Turned into boxes, cylinders and spheres of plausible size, **not one
+of them fits**:
+
+| Unit (ASSUMED size) | Budget position | Result |
+|---|---|---|
+| Flight computers, IMU, radio (10 kg) | x 0.85 m | No inside at all at the flight computers' front end; the IMU sticks out 43 mm |
+| Battery, 11 kg Li-ion (30 × 20 × 8 cm) | x 1.05 m | Sticks out 37 mm |
+| Bipropellant tanks (2 × Ø 18 cm × 65 cm) | x 1.75 m, side by side | Stick out 45 mm through the roof |
+| Payload (40 × 25 × 15 cm) | x 1.77 m | Sticks out 24 mm |
+| Nose gear, leg about 0.55 m | x 0.85 m | Nowhere to stow it: the body is 6 cm deep there |
+| Main gear, wheels at y = ±0.30 m | x 2.10 m | Outside the inside: at y = 0.30 m the body is 1.4 cm deep |
+
+![Layout 1](docs/wr_layout_first.png)
+
+*Layout 1, every unit where the mass budget put it. All of them are red. The main gear legs (outboard boxes) are
+below the body: at their span station there is no depth left.*
+
+The tank sizes come from the propellant. The orbital engine is the kick stage's 150 N engine at Isp 320 s. As a
+bipropellant at mixture ratio 1.65, the 28.5 kg is 10.8 kg of MMH and 17.7 kg of NTO, which is 12.3 litres of each.
+With 10 % ullage that makes two tanks of about 13.5 litres. The jets' 4 kg of hydrazine needs 4.6 litres.
+
+**What this does to the CG.** The deep volume is aft, so the equipment will end up aft. 118 kg of the vehicle's
+210 kg is equipment inside the IML (gear, actuators, avionics, power, propulsion, propellant, payload). The rest is
+structure and thermal protection, whose position the shape fixes. If the equipment's centroid moves aft from 1.75 m,
+the CG follows it:
+
+| Equipment centroid | CG | Tungsten in the nose (x 0.40 m) to bring the CG back to 61.5 % |
+|---|---|---|
+| 1.75 m (the budget) | 61.9 % | 2 kg |
+| 1.85 m | 63.9 % | 11 kg |
+| 1.95 m | 65.8 % | 20 kg |
+| 2.05 m | 67.8 % | 28 kg |
+
+The CG cannot simply move aft. At 61.5 % the vehicle is already slightly unstable in pitch below Mach 1, where the
+neutral point is at 59–60 % (27.4). Every percent further aft makes it more unstable and shortens the time to double,
+and the pitch loops of chapters 24 and 25 have to make that up with bandwidth. The CG was also chosen to trim the
+elevons near −10° at entry (27.4), and it is only 1.5 % of the length ahead of the hypersonic neutral point. So the
+bill for the aft volume is paid in ballast, dead mass that comes out of the payload. A packed layout is likely to put the equipment between 1.95 and 2.05 m, which would make it **20–28 kg
+of tungsten, most of the 30 kg payload**. This is a common result for vehicles shaped for hypersonic flight: their
+depth, and so their volume, is at the back, while stability wants the mass forward.
+
+**The landing gear is the hardest part.** The gear came from the landing chapter (24): wheels at x 2.10 m and
+y ±0.30 m, the nose wheel at x 0.85 m, legs long enough to clear the base at 14.7° of pitch. A body that is 6 cm deep
+cannot hold a 0.55 m leg. Three findings:
+
+- **The main wheels have to swing out.** Stowed at y = ±0.30 m they are outside the body. The legs can pivot
+  inboard, at about y = ±0.19 m where the floor is deep enough, and be canted out about 15° so the wheels still touch
+  at ±0.30 m.
+- **The nose gear has to move aft.** The first station deep enough to stow a 15 cm wheel is about x = 1.45 m. There
+  the leg folds back along the centreline floor, into the same space the propellant tank wants. The first attempt at
+  arranging the units around the gear (layout 2, in progress) fails for exactly this reason: no tank arrangement
+  tried (side by side, in tandem, or one common-bulkhead tank) fits between the nose-gear well, the main-gear wells
+  and the engine.
+- **The gear is already too narrow.** For tipping over sideways in a turn on the ground, the angle between the
+  vertical and the line from the CG to the line through the nose and one main wheel should stay below about 63°. The
+  current gear gives **68.5°**, because the CG is 0.54 m above the ground and only 0.21 m inside that line. Moving the
+  nose wheel to x 1.45 m makes it **77°**, and puts **53 %** of the weight on the nose wheel (28 % now). That gear
+  would need a new derotation and rollout law (24).
+
+**Where this leaves the design.** The first look says the vehicle as specified does not close. Its equipment list,
+its gear and its CG cannot all be had in this shape. The ways out are architectural, and each one ripples back into
+the earlier chapters:
+
+- **Leave the orbital engine, its tanks and its 28.5 kg of propellant behind**, in a service module jettisoned
+  before entry, as the European Space Rider does. This frees about 30 litres in the middle of the aft volume and
+  takes about 36 kg off the entry mass. The entry, TAEM and landing (chapters 22–26) would fly a lighter vehicle.
+- **A different landing system**: a nose skid instead of a nose wheel (as Dream Chaser has), or skids all round, so
+  less depth is needed for stowage.
+- **Accept the ballast** and a smaller payload.
+- **Scale the vehicle up.** Volume grows with the cube of the length, the planform with the square. The fairing set
+  the size (27.4).
+
+Step 2 continues with that decision. The finished arrangement, its interference checks, and the CG and inertias
+from geometry compared with the budget's will be added here.
+
+```
+python3 lv/wr_layout.py                                       # the IML, layout 1, the checks and the figures of 27.6
+```
+
+### 27.7 What comes next
 
 | Step | What | What it gives the simulation |
 |---|---|---|
 | 1 (done) | Outer mould line as a solid, checked against the aerodynamics | The volume correction, the fold and the redesign, the elevon span problem |
-| 2 | Inner mould line and internal arrangement: thermal protection thickness inward, frames and spars, tanks, avionics, battery, gear wells; interference checks | Whether 210 kg fits in 0.29 m³; the CG and inertias from real geometry, compared with the mass budget's (23.4) |
+| 2 (in progress, 27.6) | Inner mould line and internal arrangement: thermal protection thickness inward, frames and spars, tanks, avionics, battery, gear wells; interference checks | Whether 210 kg fits in 0.29 m³; the CG and inertias from real geometry, compared with the mass budget's (23.4) |
 | 3 | Structure and thermal protection sized on the entry's heat and loads: leading-edge parts at 40 mm radius, tiles and blankets, expansion gaps, hot or cold structure | The mass of the structure; where the IML loses depth |
 | 4 | Mechanisms: hinges, coves and gap seals, actuators sized on the logged hinge moments and rates, gear retraction and doors | Actuator bandwidth and rate limits, surface areas that changed |
 | 5 | Close the loop: CAD mass properties into `lv/wr_vehicle.py`, campaigns flown again | What the mechanical design costs the control system |
