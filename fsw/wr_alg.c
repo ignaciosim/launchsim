@@ -77,11 +77,13 @@ void WR_Defaults(WrParams *p)
 	p->k_h = 0.25;
 	p->k_th = 2.5;
 	p->q_max = 12.0 * D2R;
-	p->mde_min = 0.15;                  /* the floor on the elevon effectiveness the gains are scaled by (chapter 25): at
+	p->mde_min = 0.20;                  /* the floor on the elevon effectiveness the gains are scaled by (chapter 25): at
 	                                       Mach 2.8 the elevons have a third of their Mach-2 power, the scaled gains asked
 	                                       for more rate than the 60 deg/s actuators have and the vehicle departed in a
 	                                       pitch limit cycle. Where they are this weak the loop accepts less bandwidth
-	                                       (the airframe is nearly neutral there) */
+	                                       (the airframe is nearly neutral there) (0.15 until step 23: the fold-free
+	                                       vehicle's elevons are weaker at Mach 2.5, and the -0.005 pitching-moment case
+	                                       departed there) */
 	/* trim */
 	p->bf0 = 0.0;
 	p->bf_min = -20.0;
