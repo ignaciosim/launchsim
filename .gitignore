@@ -7,3 +7,4 @@ aircraft/spaceplane/atmosphere.npy
 .tools/
 cfs/bundle/
 aircraft/waverider/aero.npz
+.cadlib/

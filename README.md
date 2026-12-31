@@ -39,6 +39,7 @@ there. A reader who knows flight dynamics or attitude control but not launchers 
 | 20 | The waverider's approach and landing: new C99 flight software (`fsw/wr_alg.c`) flying a statically unstable airframe. Pitch-rate PI plus angle-of-attack feedback that cancels the airframe's instability from an onboard model (partial dynamic inversion) plus a command model; stability-axis roll, turn coordination, inertia-coupled moment demands and a prioritised allocation; HL-20 guidance re-shaped for a draggy glider (18° / 4.5° glideslopes, speed profile on the speedbrake); castor-emulated nose wheel. Linear analysis (`lv/wr_control.py`): pitch phase margin 47–54°, delay margin about 60 ms. 18 of 20 JSBSim cases land, and the two with 30°/s and 20°/s actuators depart, as the linear rate-limit analysis predicts |
 | 21 | The waverider's terminal-area energy management, from Mach 2.5 at 32.5 km to the outer glideslope: HL-20-style guidance (heading-alignment circle, altitude and energy I-loads, speedbrake, S-turns) in the same flight software, with the geometry moved to a shared `fsw/taem_geo.c` (HL-20 run bit-identical). The reference flies at 3.5 kPa for a 20 % range margin over a max-L/D glide; energy-short descents keep their speed, glide at max L/D and, as a last resort, move to a minimum entry point. Chapter 24's pitch law holds the whole envelope (pitch phase margin 49–57° from Mach 2.8 to 0.5) with a floor on the elevon power above Mach 2.6. 20 of 21 JSBSim cases land; the one that does not is the comparison with the minimum entry point disabled |
 | 22 | The waverider's hypersonic entry, from the entry interface (120 km, 7.5 km/s) to the TAEM interface, then TAEM and landing in the same simulation: new flight software (`fsw/wr_ent.c`) with the HL-20's drag-tracking guidance re-shaped (a high α profile, a drag-coefficient term in the sink-rate reference, an energy-linear transition, range measured around TAEM's circle), one rate loop about the velocity vector shared between jets, elevons and rudders, and ailerons whose adverse yaw (2.4 × their roll, LCDP < 0) the yaw jets cancel; jet selection moved to a shared `fsw/ent_common.c` (HL-20 entry bit-identical). Phase margins ≥ 49° along the entry, closed-loop Dutch-roll damping 0.29–0.34 (open loop ≈ 0). TAEM's roll gain now scheduled on Mach (roll phase margin 42–51° above Mach 2, from 40–41°). 20 of 20 JSBSim cases land from orbit; the avionics of a waverider described unit by unit. The CesiumJS viewer shows the flight |
+| 23 | The waverider's mechanical design, step 1: the outer mould line as a CAD solid (CadQuery on OpenCASCADE, `lv/wr_cad.py`), built from the same surface arrays as the aerodynamics, checked against them, exported as STEP for FreeCAD; elevons, body flap and rudders as separate parts in their coves (chapter 27) | The dimensions agree to 0.07 %. The solid found three things the simulation could not: the volume is 0.341 m³, not 0.354 (the panel mesh is not closed); the surface folds near the tips (the leading edge's meridional angle turns back), and the panels that cannot exist push the nose down by up to Cm −0.0038 at entry, twice the campaign's dispersion (about 2° of flap); the elevons' outer ends sit where the body is 1 cm thick |
 
 ![Reference mission](docs/electron_500km_overview.png)
 
@@ -141,6 +142,12 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [The avionics of a waverider (26.9)](#269-the-avionics-of-a-waverider)
     - [Lessons from getting it to fly (26.10)](#2610-lessons-from-getting-it-to-fly)
     - [What is assumed, and what comes next (26.11)](#2611-what-is-assumed-and-what-comes-next)
+27. [From sketch to solid: the waverider's mechanical design (step 23)](#27-from-sketch-to-solid-the-waveriders-mechanical-design-step-23)
+    - [How a vehicle like this comes together (27.1)](#271-how-a-vehicle-like-this-comes-together)
+    - [Step 1: the outer mould line (27.2)](#272-step-1-the-outer-mould-line)
+    - [What the solid model found (27.3)](#273-what-the-solid-model-found)
+    - [Opening the model in FreeCAD (27.4)](#274-opening-the-model-in-freecad)
+    - [What comes next (27.5)](#275-what-comes-next)
 
 ---
 
@@ -152,6 +159,11 @@ This machine has no Python virtual environments (`python3-venv` is not installed
 folder `.pylib/`, which is gitignored. numpy and matplotlib come from the system Python.
 
     python3 -m pip install --target .pylib jsbsim==1.3.3 --no-deps
+
+The solid models of chapter 27 need CadQuery, installed the same way into `.cadlib/` (about 1.1 GB with
+OpenCASCADE and VTK; also gitignored):
+
+    python3 -m pip install --target .cadlib cadquery
 
 JSBSim's automatic lookup of its data folder fails with this kind of install. The scripts pass the folder explicitly:
 the data ship next to the Python module.
@@ -273,6 +285,9 @@ and it stops with an error if the library's data structures no longer match the 
 | `lv/wr_ent_control.py` | The linear analysis along the entry: margins loop at a time, Dutch roll, LCDP |
 | `lv/wr_ent_reversal.py` | One bank reversal flown four ways: what each part of the allocation is for (26.5) |
 | `docs/wr_entry_sketches.py` | The waverider's avionics figures (26.9) |
+| `lv/wr_cad.py` | The waverider as a solid model (CadQuery): the outer mould line from the aerodynamic surfaces, its checks against them, `cad/*.step`, the figures of chapter 27 |
+| `lv/cad_render.py` | Off-screen VTK renders of the CAD models for the README |
+| `cad/` | STEP files of the waverider (open in FreeCAD or any CAD tool; millimetres, structural frame) |
 | `lv/spcfs.py` | The simulator's side of the cFS link: a drop-in replacement for the in-process flight software (`--cfs`) |
 | `lv/sp_chain_plot.py` | The figure of the whole chain from liftoff to the stop (17.5) |
 | `fly_j246.py` | Step 1: flies JSBSim's J246 example |
@@ -5145,7 +5160,8 @@ because it flies higher there, where the Reynolds number is low and laminar fric
 Newtonian model gives an L/D that does not depend on Mach above about 3.*
 
 The chosen shape: **design Mach 14, 12° shock, 2.82 m long, 0.98 m span, 0.49 m deep at the base, 1.82 m² of
-planform, 0.354 m³**. A shape designed for Mach 18 gains 4 %. It stands in the fairing nose up, its base on the
+planform, 0.354 m³** (the solid model of chapter 27 measures 0.341 m³: the panel mesh is not quite closed, 27.3). A
+shape designed for Mach 18 gains 4 %. It stands in the fairing nose up, its base on the
 adapter at 3.1 m. Unlike the HL-20 it needs no folding fins, but it has no fins at all yet (22.6).
 
 ![The waverider and the HL-20 at the same scale, and in the fairing](docs/waverider_vehicle.png)
@@ -5281,7 +5297,7 @@ two neutral points (23.4). Bottom right: the plan view.*
 thin, flat-bottomed arrowhead, 2.82 m long and 0.98 m across, with sharp (40 mm) leading edges running all the way
 from the nose to the wing tips, and a tall flat base at the back. Seen from behind, the upper surface is a gull-wing
 arch and the lower surface a shallow keel. Compared with the HL-20 it is longer (2.82 against 1.95 m), has a third
-more planform area (1.82 against 1.37 m²) and the same volume (0.354 m³).
+more planform area (1.82 against 1.37 m²) and the same volume (0.354 m³; 0.341 m³ as a solid, 27.3).
 
 **Two kinds of air.** Every entry vehicle crosses two very different flow regimes, and the waverider is an extreme
 example of each.
@@ -6715,4 +6731,205 @@ PYTHONPATH=.pylib python3 lv/wr_ent_control.py --run results/wr_ent_campaign/nom
 PYTHONPATH=.pylib python3 lv/wr_ent_reversal.py --fig docs/wr_entry_reversal.png
 PYTHONPATH=.pylib python3 docs/wr_entry_sketches.py          # the avionics figures of 26.9 (from results/wr_ent)
 python3 lv/cesium_view.py                                    # the viewer, now with the waverider's flight (--wr REPLAY)
+```
+
+---
+
+## 27. From sketch to solid: the waverider's mechanical design (step 23)
+
+Chapters 22 to 26 designed and flew the waverider as **surfaces and numbers**: a panel mesh for the aerodynamics, a
+list of masses at stations, hinge lines, jet positions. None of it has to be physically buildable for the
+simulation to run. A panel mesh can overlap itself, a control surface can be hinged where the body is 1 cm thick,
+and the flight software never notices.
+
+Mechanical design is where that stops. This chapter follows the waverider from those surfaces to a **solid model**:
+a CAD model with real volumes, parts, gaps and mechanisms. It grows in steps, each ending in a model you can open in
+FreeCAD and a set of checks against the simulation. Step 1, the outer shape, is done. As everywhere in this README,
+the thread is control: what each mechanical decision does to the plant that chapters 24 to 26 controlled.
+
+### 27.1 How a vehicle like this comes together
+
+Aerospace vehicles are designed **outside in**, and in loops.
+
+1. **The outer mould line (OML)** is the surface the air sees. For a waverider it comes straight out of the
+   aerodynamic design (chapter 22): the shape *is* the aerodynamics. On a hypersonic vehicle the OML is also the
+   outer face of the thermal protection, so it is the one surface nobody may move without redoing the aerodynamics
+   and the heating.
+2. **The inner mould line (IML)** is the OML moved inward by the thermal protection's thickness. The load-carrying
+   structure lives inside it. Where the tiles are thick, the structure loses depth. On a body that is 14 cm deep at
+   the avionics bay (26.9), that is not a detail.
+3. **The internal arrangement** ("packaging") places everything inside the IML: tanks, avionics, battery, gear, and
+   the actuators behind the hinge lines. The question is whether it fits, with room for access, cabling and plumbing,
+   and where the centre of gravity ends up.
+4. **Structure and thermal protection** are sized on the loads the flight produces: the heat flux and heat load
+   along the entry (chapter 26), the dynamic pressure, the normal load factor, landing loads.
+5. **Mechanisms**: the hinges and actuators of the control surfaces (sized on the hinge moments and rates the
+   flights logged), the gear's retraction, the doors and their thermal seals, the separation from the launcher.
+6. **The loop closes**: the mass, centre of gravity and inertias of the real design go back into the simulation,
+   and the campaigns are flown again. The design converges when the vehicle the controllers fly is the vehicle the
+   CAD describes.
+
+Each step can push back on an earlier one. A gear well that does not fit moves the gear, which moves the CG, which
+changes the trim and the elevon deflections. That changes the hinge moments, and so the actuators.
+
+**The tools.** The model is written as Python code with CadQuery, on the OpenCASCADE geometry kernel (the kernel
+FreeCAD uses). It is **code CAD**: `lv/wr_cad.py` reads the very arrays the aerodynamics uses (`lv/wr_vehicle.py`),
+so when the shape changes, the CAD regenerates. It lives in git with everything else. The output is **STEP**
+(`cad/waverider_oml.step`), the neutral exchange format every CAD tool reads, so the model can be inspected,
+measured and sectioned interactively in FreeCAD (27.4). The pictures in this chapter are rendered from the same
+solids with VTK (`lv/cad_render.py`).
+
+### 27.2 Step 1: the outer mould line
+
+![From the aerodynamic panel mesh to a solid](docs/wr_cad_steps.png)
+
+*The four stages of step 1. (a) The starting point: the 5,360-triangle panel mesh the aerodynamic tables were computed
+on (chapter 23). (b) The body cut at 48 stations; each station has an upper curve (blue) and a lower curve (orange)
+meeting at the leading edge (black). (c) The solid: one B-spline surface through all the upper curves, one through
+all the lower ones, sewn along the leading edges and closed by the flat base. (d) The control surfaces cut out and
+pulled apart.*
+
+**Why not convert the mesh?** A triangle mesh is a good enough description for computing pressures, but a poor one
+for design. Its surfaces are faceted, so offsetting them inward by a tile thickness, cutting a hinge line or
+intersecting a gear well gives ragged results. CAD works on exact surfaces (B-splines here) and builds everything
+else from them.
+
+**How the body is built.** The waverider's two surfaces are of different kinds (chapter 22). The **upper surface** is
+a free-stream surface: it runs straight back from the leading edge, so its height depends only on the spanwise
+position. The **lower surface** is made of streamlines of the design cone's flow. At each of 48 stations (closer
+together at the nose, where the sections grow fastest), `lv/wr_cad.py` samples both: 31 points on each curve,
+clustered towards the leading edges where the curvature is. Two B-spline surfaces are then fitted through the
+grids, each collapsing to a point at the nose. Sewn together (0.05 mm tolerance), they leave a single open
+boundary at the base. A flat face on the plane of the base closes it, and the closed shell becomes a solid.
+
+**What did not work first.** The obvious construction, a *loft* through the 48 section wires, produced an invalid
+solid. A single cut on it took 81 s, against 6 s for the fitted surfaces. The first elevons were lofted
+as slabs between the lower surface and a copy raised by 3 cm. Their tops only approximated the body's surface, and
+the coves they left were ragged (50 faces where 15 are needed). Both failures teach the same thing: in CAD,
+**surface quality decides everything downstream**. Every later cut, offset and intersection inherits it.
+
+**The control surfaces** follow the aerodynamic model, where the elevons and the body flap are the lower-surface
+panels behind the hinge line (22 cm chord, 23.2). In the solid they are the body's lower skin behind the hinge, 3 cm
+deep (ASSUMED: a stiffened panel with its tiles). The skin is the body minus a copy of itself raised 3 cm, so the
+flaps are bounded by exactly the body's own surface. Cutting them out leaves a **cove** behind each hinge line:
+the recess the flap sits in. The fins are 16 mm thick plates with a wedge leading edge, cut square at the rudder
+hinge line. The rudders are wedges (ASSUMED sections; the aerodynamic model has the fins as flat plates).
+
+![The outer mould line as a CAD solid](docs/wr_cad_oml.png)
+
+*The solid model from four sides. From below (top right) the lower surface is nearly flat and the three coves are
+visible, with the 2 cm gaps between neighbouring surfaces. The small orange triangle near each tip, on the
+upper surface, is the outboard end of an elevon breaking through the body (27.3).*
+
+**The checks.** The first job of an OML model is to prove it is the same vehicle the simulation flew
+(`python3 lv/wr_cad.py` prints this):
+
+| | Aerodynamic mesh | CAD solid | Difference |
+|---|---|---|---|
+| Length | 2.820 m | 2.820 m | 0 |
+| Span | 0.982 m | 0.982 m | 0 |
+| Depth at x = 0.30 / 0.85 / 1.45 / 2.10 m | 4.79 / 14.06 / 24.51 / 36.02 cm | 4.79 / 14.06 / 24.51 / 36.02 cm | ≤ 0.04 % |
+| Base depth on the centreline | 48.90 cm | 48.86 cm | −0.07 % |
+| Wetted area (base excluded) | 4.280 m² | 4.252 m² | −0.6 % |
+| Volume centroid x | 2.026 m | 2.024 m | −0.1 % |
+| **Volume** | **0.3540 m³** | **0.3410 m³** | **−3.7 %** |
+
+The dimensions agree to a fraction of a millimetre and the wetted area to 0.6 %. The volume is 13 litres
+short, which is the first finding.
+
+### 27.3 What the solid model found
+
+Three things the simulation could not see.
+
+**1. The volume was counted 4 % high.** Chapter 22 computed the volume from the panel mesh with the divergence
+theorem (V = ⅓ Σ r·n A over the panels). That formula is exact only for a *closed* surface. The step-18 mesh is not
+closed: its panel normals do not sum to zero (Σ n A leaves 0.014 m² along x), and its "volume" changes with the
+origin it is computed about, from 0.354 to 0.341 m³. A third, independent calculation settles it: integrating the
+section areas along the body gives **0.339 m³** for the surfaces as they are, and **0.341 m³** with the fold
+below trimmed, the same as the CAD solid. Two things used the 0.354:
+
+- the transonic wave drag (23.3), which goes as the volume squared, so that term is about 8 % high. That is a
+  conservative error, because the vehicle is slightly less draggy than modelled;
+- the packaging: 13 litres less room than chapter 22 counted, in a vehicle where room is the problem (26.9).
+
+**2. The surface folds near the tips.**
+
+![The fold near the tips](docs/wr_cad_fold.png)
+
+*(a) The leading edge seen from the design cone's axis: its angle from the vertical rises to 38.0° at 0.35 m from the
+centreline, then turns back to 35.0° at the tip. (b) Sections near the right tip at three stations: inboard, the
+lower surface (dashed) is below the upper one (solid), as it must be. Near the edge it rises above it (red). The
+dotted line is the trimmed solid. (c) The fold along the body: it starts 1.5 m from the nose and grows to a strip
+3.7 cm wide at the base, where the lower surface is up to about 7 cm above the upper.*
+
+In a cone-derived waverider, each lower-surface streamline stays in its own **meridional plane**, the plane through
+the cone's axis and its starting point on the leading edge (conical flow has no swirl). Seen from the axis, the
+streamline keeps the angle of its leading-edge point and moves outward as it goes aft. For the lower surface to stay
+under the upper one, that angle must **increase** all the way to the tip. Panel (a) shows that ours does not: it
+peaks at 38° and comes back to 35°. Streamlines leaving the leading edge around the peak therefore run outboard of
+the tip's leading edge and come out *above* the upper surface. The panel mesh simply overlaps itself there. A solid
+cannot, so `lv/wr_cad.py` trims it: the lower surface is kept at least 5 mm below the upper one, tapering to zero at
+the edge (`trim_fold`).
+
+What it means for the flight model: the aerodynamic tables include pressures on panels that cannot exist. At the
+design point (Mach 14, α 0°) they carry 3.8 % of the planform and of the lift. Along the entry, computed with the
+same panel method as the tables:
+
+| Flight condition | Fold's share of lift | Fold's pitching moment about the CG | Extra flap to trim it out |
+|---|---|---|---|
+| Mach 20, α 26° | 1.9 % | −0.0038 | 2.0° |
+| Mach 10, α 20° | 1.7 % | −0.0027 | 1.7° |
+| Mach 5, α 12° | 1.5 % | −0.0016 | 1.2° |
+
+The lift error is well inside the campaign's ±10 % normal-force cases (26.8). The pitching moment is not small,
+though. The fold panels sit aft (their centroid is 2.34 m from the nose, against the CG's 1.65 m), so they push the
+nose down by up to **twice the ±0.002 pitching-moment dispersion** the entry campaign flew. A buildable waverider
+without them is less nose-heavy than the tables say. To hold the same α it needs about 2° more trailing-edge-down
+flap at Mach 20, out of ±30° of travel. So it is a trim bias, not a control problem, but it is the kind of error the
+model uncertainty must cover. It also costs a little more flap heating.
+
+The proper fix is in the shape generator (`lv/waverider.py`): choose leading-edge curves whose meridional angle
+increases monotonically to the tip, a constraint the design search can impose. It would change the
+shape slightly, and with it the tables and every result in chapters 22 to 26. Step 1 does not take that on: it
+trims the fold and records it.
+
+**3. The elevons reach into a body too thin for them.** The elevons run out to 0.43 m from the centreline (23.2).
+Near the base, the trimmed body there is thinner than the 3 cm flap: 1.0 cm thick at 0.43 m at the hinge line
+(x = 2.60 m). Thinner than 3 cm already starts at 0.421 m. That is why each elevon breaks through the upper surface
+in the pictures. A hinge, its fitting and an actuator need depth, so the mechanisms step (27.5) will have to pull the
+elevon's outer end inboard, or taper the flap. Either way that changes the elevon's area and moment arm, so it
+changes Lδa and Nδa, the two derivatives chapter 26 was built around (26.5).
+
+### 27.4 Opening the model in FreeCAD
+
+`cad/waverider_oml.step` holds six solids: `body` (with the fixed fins), `bf`, `elr`, `ell`, `rur` and `rul`,
+coloured as in the pictures. Units are millimetres, in launchsim's structural frame: x aft from the nose, y right,
+z up (z = 0 is the design cone's axis, above the vehicle). To look at it on another machine, pull the repository
+there and open the file in FreeCAD (File → Open). Things worth doing with it:
+
+- **Part → Cross-sections** along x shows the stations' shape, including the thin tips near the base.
+- **Measure** the depth at the avionics bay (x = 850 mm: 140.6 mm) or the elevon's outer end.
+- Hide `body` to see the flaps as the slabs of lower skin they are.
+
+### 27.5 What comes next
+
+| Step | What | What it gives the simulation |
+|---|---|---|
+| 1 (this one) | Outer mould line as a solid, checked against the aerodynamics | The volume correction, the fold, the elevon span problem |
+| 2 | Inner mould line and internal arrangement: thermal protection thickness inward, frames and spars, tanks, avionics, battery, gear wells, ballast; interference checks | The CG and inertias from real geometry, compared with the mass budget's (23.4) |
+| 3 | Structure and thermal protection sized on the entry's heat and loads: leading-edge parts at 40 mm radius, tiles and blankets, expansion gaps, hot or cold structure | The mass of the structure; where the IML loses depth |
+| 4 | Mechanisms: hinges, coves and gap seals, actuators sized on the logged hinge moments and rates, gear retraction and doors | Actuator bandwidth and rate limits, surface areas that changed |
+| 5 | Close the loop: CAD mass properties into `lv/wr_vehicle.py`, campaigns flown again | What the mechanical design costs the control system |
+
+What step 1 assumes:
+
+- **Sharp leading edges.** The heating model blunts them to 40 mm (chapter 22). The blunt nose cap and leading-edge
+  parts come in step 3, as separate parts.
+- **No gaps** at the hinge lines and no seals. The coves are exactly the flaps' size.
+- **Flap and fin thicknesses** (3 cm and 16 mm) and the fin and rudder sections are ASSUMED.
+- **The fold is trimmed, not fixed** (27.3).
+
+```
+python3 -m pip install --target .cadlib cadquery              # once: CadQuery, OpenCASCADE and VTK (about 1.1 GB, gitignored)
+python3 lv/wr_cad.py                                          # the solid, the checks, cad/waverider_oml.step and the figures of 27.2-27.3
 ```
