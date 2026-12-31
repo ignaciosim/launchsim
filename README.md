@@ -7067,7 +7067,7 @@ cannot hold a 0.55 m leg. Three findings:
   at ±0.30 m.
 - **The nose gear has to move aft.** The first station deep enough to stow a 15 cm wheel is about x = 1.45 m. There
   the leg folds back along the centreline floor, into the same space the propellant tank wants. The first attempt at
-  arranging the units around the gear (layout 2, in progress) fails for exactly this reason: no tank arrangement
+  arranging the units around wheeled gear fails for exactly this reason: no tank arrangement
   tried (side by side, in tandem, or one common-bulkhead tank) fits between the nose-gear well, the main-gear wells
   and the engine.
 - **The gear is already too narrow.** For tipping over sideways in a turn on the ground, the angle between the
@@ -7089,8 +7089,63 @@ the earlier chapters:
 - **Scale the vehicle up.** Volume grows with the cube of the length, the planform with the square. The fairing set
   the size (27.4).
 
-Step 2 continues with that decision. The finished arrangement, its interference checks, and the CG and inertias
-from geometry compared with the budget's will be added here.
+**The decision: skids instead of wheels.** The first look left four ways out, all of them architectural. Two more
+came up while weighing them. They were compared on three things: what each does to the packaging, to the chain this
+sandbox flies (launch, entry, TAEM, autoland), and to the control problem:
+
+| Option | Packaging | The flight chain | Verdict |
+|---|---|---|---|
+| Service module: the orbital engine, its tanks and 28.5 kg of propellant jettisoned before entry (as Space Rider does) | Frees about 30 l aft, 36 kg off the entry mass | Entry onward flies a lighter vehicle; the gear problem stays | Solves the tank, not the gear |
+| A nose skid, wheels kept on the mains | Nose stowage solved | Unchanged | The main wheels still need wells 20 cm deep, which exist only aft of x ≈ 2.5 m, where the actuators are |
+| Accept the ballast, smaller payload | Unchanged | Unchanged | Does not make the gear fit |
+| Scale the vehicle up | Volume grows as length cubed | Every chapter | Breaks the fairing fit that set the size (27.4) |
+| Slide to a stop on the belly | No gear at all | Rollout changes | No: the belly is the heat shield, and the base hits the ground first |
+| Splash down under parachutes (as ESA's IXV did in 2015) | No gear; about 65 m² of canopy, 5–8 kg and 12–15 l packed | Removes TAEM and autoland (chapters 24–25); seawater in the hot structure, avionics and toxic propellant system; a recovery ship | Works, but cuts the end off the chain |
+| **Skids at all three points** (as the X-15 had aft) | A skid is a shoe on a strut: it stows in a slot about 5 cm deep | Approach, flare and TAEM unchanged; the rollout changes | **Chosen** |
+
+The first idea was a nose skid with wheeled mains. Laying out the main wheels showed the wells were the real problem,
+so the skid went to all three points. The reasons:
+
+- **Stowage depth, the root of the problem.** A wheel needs a well as deep as its diameter, about 20 cm for this
+  vehicle. The depth table above says that much depth exists at the gear's span station only near the base. A skid
+  folds flat: the nose skid's bay is 5 cm deep and each main skid's slot is 6 cm. Those fit in the shallow volume no
+  other unit can use.
+- **Stopping distance is not a problem.** The vehicle touches down at about 55 m/s. With pure sliding friction it
+  stops in v²/2μg:
+
+  | Friction coefficient μ | Stopping distance | Deceleration |
+  |---|---|---|
+  | 0.25 | 620 m | 0.25 g |
+  | 0.35 | 440 m | 0.35 g |
+  | 0.50 | 310 m | 0.5 g |
+
+  The wheeled rollout of chapter 24 takes about 570 m, so a steel or composite shoe on a dry lakebed or a graded
+  strip (μ around 0.3) does as well with no brakes. No special surface is needed. The 320 kJ of kinetic energy
+  goes into the shoes as heat and wear; they are replaceable parts, as the X-15's were.
+- **It keeps the whole chain.** Everything down to touchdown flies as before. Only the ground run is new.
+
+**What skids do to the geometry.** The main skids move aft, from x 2.10 to 2.40 m. For the same 14.7° tail clearance
+at touchdown the struts shrink from 0.37 to 0.23 m. They pivot inboard (|y| = 0.19 m, where the floor is deep
+enough), are canted out so the shoes touch at |y| = 0.30 m, and fold forward into their slots, so air load and gravity
+help them down. The nose skid sits at x = 1.00 m on a 0.34 m strut that folds aft. On the ground the vehicle rests
+5° nose-down, so after main touchdown at about 11° of pitch it derotates through about 16°.
+
+**What skids do to the control problem.** A tyre grips sideways, but a sliding shoe does not: its friction simply
+opposes the velocity of the contact point. That makes the ground run a different plant:
+
+- Friction behind the CG acts like the feathers of a dart and pulls the vehicle straight. It is stabilising.
+- Friction at the nose skid, ahead of the CG, tries to swing the vehicle round. It is destabilising.
+- So the weight should ride mostly on the main skids. With the mains at x 2.40 m the nose skid carries about
+  45 % of the weight, which is on the high side.
+- There is no nose-wheel steering and no differential braking. The rudders steer while the air is fast enough; below
+  about 30 m/s heading is set only by the skids' geometry. Chapter 24's rollout law is replaced by a new question:
+  is the sliding vehicle directionally stable, and how far off the centreline does it stop? That is for step 5, when
+  the skids go into the JSBSim model.
+
+**Next: layout 2.** The units are now being packed around the skids. The propellant goes in one common-bulkhead tank
+on the centreline in the deep aft volume (Ø 0.28 × 0.62 m, 32 litres, ending just ahead of the engine), and the rest
+is placed around it. That arrangement, its interference checks, and the CG and nose ballast compared with the
+budget's will be added here.
 
 ```
 python3 lv/wr_layout.py                                       # the IML, layout 1, the checks and the figures of 27.6
