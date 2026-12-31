@@ -35,10 +35,12 @@ AL = np.arange(0.0, 20.01, 1.0)
 
 
 def h_for_qbar(q, M):
-	"""altitude where Mach M gives dynamic pressure q"""
+	"""altitude where Mach M gives dynamic pressure q (sea level where even there it gives less: low Mach)"""
 	def f(h):
 		rho, sos = V.isa(h)
 		return 0.5 * rho * (M * sos) ** 2 - q
+	if f(0.0) <= 0.0:
+		return 0.0
 	return brentq(f, 0.0, 60000.0)
 
 

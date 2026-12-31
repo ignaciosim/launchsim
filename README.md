@@ -145,9 +145,10 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
 27. [From sketch to solid: the waverider's mechanical design (step 23)](#27-from-sketch-to-solid-the-waveriders-mechanical-design-step-23)
     - [How a vehicle like this comes together (27.1)](#271-how-a-vehicle-like-this-comes-together)
     - [Step 1: the outer mould line (27.2)](#272-step-1-the-outer-mould-line)
-    - [What the solid model found (27.3)](#273-what-the-solid-model-found)
-    - [Opening the model in FreeCAD (27.4)](#274-opening-the-model-in-freecad)
-    - [What comes next (27.5)](#275-what-comes-next)
+    - [What the first solid model found (27.3)](#273-what-the-first-solid-model-found)
+    - [The redesign: a waverider without the fold (27.4)](#274-the-redesign-a-waverider-without-the-fold)
+    - [Opening the model in FreeCAD (27.5)](#275-opening-the-model-in-freecad)
+    - [What comes next (27.6)](#276-what-comes-next)
 
 ---
 
@@ -5077,6 +5078,11 @@ Each is shown full size in its chapter: 24 (glideslope, touchdown), 25 (the circ
 
 ## 22. A waverider instead of a lifting body? (step 18)
 
+> **Note (step 23).** Chapters 22 to 26 describe the waverider as first designed (step 18). Building it as a solid
+> (chapter 27) showed that its surface folds through itself near the tips. The vehicle has been redesigned on a
+> fold-free shape (27.4), and these chapters are being re-flown with it; until they are updated, their numbers are the
+> step-18 vehicle's.
+
 Our spaceplane has the HL-20's lines: a blunt lifting body. Hypersonic aerodynamics has a second family of lifting
 shapes, the **waveriders**, slender vehicles with sharp edges that ride on their own shock wave and reach two to
 three times the lift-to-drag ratio. This chapter asks whether one would serve our mission better: designed from
@@ -5160,7 +5166,7 @@ because it flies higher there, where the Reynolds number is low and laminar fric
 Newtonian model gives an L/D that does not depend on Mach above about 3.*
 
 The chosen shape: **design Mach 14, 12° shock, 2.82 m long, 0.98 m span, 0.49 m deep at the base, 1.82 m² of
-planform, 0.354 m³** (the solid model of chapter 27 measures 0.341 m³: the panel mesh is not quite closed, 27.3). A
+planform, 0.354 m³** (0.339 m³ with the panel mesh closed, 27.3). A
 shape designed for Mach 18 gains 4 %. It stands in the fairing nose up, its base on the
 adapter at 3.1 m. Unlike the HL-20 it needs no folding fins, but it has no fins at all yet (22.6).
 
@@ -5297,7 +5303,7 @@ two neutral points (23.4). Bottom right: the plan view.*
 thin, flat-bottomed arrowhead, 2.82 m long and 0.98 m across, with sharp (40 mm) leading edges running all the way
 from the nose to the wing tips, and a tall flat base at the back. Seen from behind, the upper surface is a gull-wing
 arch and the lower surface a shallow keel. Compared with the HL-20 it is longer (2.82 against 1.95 m), has a third
-more planform area (1.82 against 1.37 m²) and the same volume (0.354 m³; 0.341 m³ as a solid, 27.3).
+more planform area (1.82 against 1.37 m²) and the same volume (0.354 m³; 0.339 m³ with the mesh closed, 27.3).
 
 **Two kinds of air.** Every entry vehicle crosses two very different flow regimes, and the waverider is an extreme
 example of each.
@@ -6776,7 +6782,7 @@ changes the trim and the elevon deflections. That changes the hinge moments, and
 FreeCAD uses). It is **code CAD**: `lv/wr_cad.py` reads the very arrays the aerodynamics uses (`lv/wr_vehicle.py`),
 so when the shape changes, the CAD regenerates. It lives in git with everything else. The output is **STEP**
 (`cad/waverider_oml.step`), the neutral exchange format every CAD tool reads, so the model can be inspected,
-measured and sectioned interactively in FreeCAD (27.4). The pictures in this chapter are rendered from the same
+measured and sectioned interactively in FreeCAD (27.5). The pictures in this chapter are rendered from the same
 solids with VTK (`lv/cad_render.py`).
 
 ### 27.2 Step 1: the outer mould line
@@ -6817,62 +6823,63 @@ hinge line. The rudders are wedges (ASSUMED sections; the aerodynamic model has 
 
 ![The outer mould line as a CAD solid](docs/wr_cad_oml.png)
 
-*The solid model from four sides. From below (top right) the lower surface is nearly flat and the three coves are
-visible, with the 2 cm gaps between neighbouring surfaces. The small orange triangle near each tip, on the
-upper surface, is the outboard end of an elevon breaking through the body (27.3).*
+*The solid model of the fold-free waverider (27.4) from four sides. From below (top right) the lower surface is a
+shallow keel and the three coves are visible, with the 2 cm gaps between neighbouring surfaces. The small orange
+triangle near each tip, on the upper surface, is the outboard end of an elevon breaking through the body (27.3).*
 
-**The checks.** The first job of an OML model is to prove it is the same vehicle the simulation flew
+**The checks.** The first job of an OML model is to prove it is the same vehicle the simulation flies
 (`python3 lv/wr_cad.py` prints this):
 
 | | Aerodynamic mesh | CAD solid | Difference |
 |---|---|---|---|
-| Length | 2.820 m | 2.820 m | 0 |
-| Span | 0.982 m | 0.982 m | 0 |
-| Depth at x = 0.30 / 0.85 / 1.45 / 2.10 m | 4.79 / 14.06 / 24.51 / 36.02 cm | 4.79 / 14.06 / 24.51 / 36.02 cm | ≤ 0.04 % |
-| Base depth on the centreline | 48.90 cm | 48.86 cm | −0.07 % |
-| Wetted area (base excluded) | 4.280 m² | 4.252 m² | −0.6 % |
-| Volume centroid x | 2.026 m | 2.024 m | −0.1 % |
-| **Volume** | **0.3540 m³** | **0.3410 m³** | **−3.7 %** |
+| Length | 2.850 m | 2.850 m | 0 |
+| Span | 0.998 m | 0.998 m | 0 |
+| Depth at x = 0.30 / 0.85 / 1.45 / 2.10 m | 5.07 / 14.86 / 25.79 / 37.77 cm | 5.08 / 14.86 / 25.80 / 37.77 cm | ≤ 0.04 % |
+| Base depth on the centreline | 51.66 cm | 51.62 cm | −0.07 % |
+| Wetted area (base excluded) | 3.727 m² | 3.727 m² | 0.01 % |
+| Volume centroid x | 2.091 m | 2.091 m | −0.01 % |
+| Volume | 0.2942 m³ | 0.2945 m³ | +0.1 % |
 
-The dimensions agree to a fraction of a millimetre and the wetted area to 0.6 %. The volume is 13 litres
-short, which is the first finding.
+Everything agrees to a fraction of a millimetre, and the volume to 0.1 %. It did not the first time. The first solid
+was built on the step-18 shape that chapters 22 to 26 flew: its dimensions agreed just as well, but its volume came
+out 3.7 % below the aerodynamic module's, and the search for the reason found the next section's problems.
 
-### 27.3 What the solid model found
+### 27.3 What the first solid model found
 
-Three things the simulation could not see.
+Three things the simulation could not see. The first two were found on the step-18 shape and led to the redesign of
+27.4; the third is still there.
 
 **1. The volume was counted 4 % high.** Chapter 22 computed the volume from the panel mesh with the divergence
-theorem (V = ⅓ Σ r·n A over the panels). That formula is exact only for a *closed* surface. The step-18 mesh is not
-closed: its panel normals do not sum to zero (Σ n A leaves 0.014 m² along x), and its "volume" changes with the
-origin it is computed about, from 0.354 to 0.341 m³. A third, independent calculation settles it: integrating the
-section areas along the body gives **0.339 m³** for the surfaces as they are, and **0.341 m³** with the fold
-below trimmed, the same as the CAD solid. Two things used the 0.354:
+theorem (V = ⅓ Σ r·n A over the panels). That formula is exact only for a *closed* surface. The step-18 mesh was
+not closed: its panel normals did not sum to zero (Σ n A left 0.014 m² along x), and its "volume" changed with the
+origin it was computed about, from 0.354 to 0.341 m³. A third, independent calculation settled it: integrating the
+section areas along the body gave **0.339 m³** for the surfaces as they were, the same as the CAD solid. The cause
+was in how the mesh's normals were oriented: triangle by triangle, on the sign of their vertical component, which
+flipped the steep panels near the tips the wrong way. Each surface is now oriented as a whole, and the mesh closes.
+Two things had used the 0.354: the transonic wave drag (23.3), which goes as the volume squared (about 8 % high, a
+conservative error), and the packaging, with 15 litres less room than counted.
 
-- the transonic wave drag (23.3), which goes as the volume squared, so that term is about 8 % high. That is a
-  conservative error, because the vehicle is slightly less draggy than modelled;
-- the packaging: 13 litres less room than chapter 22 counted, in a vehicle where room is the problem (26.9).
-
-**2. The surface folds near the tips.**
+**2. The surface folded near the tips.**
 
 ![The fold near the tips](docs/wr_cad_fold.png)
 
-*(a) The leading edge seen from the design cone's axis: its angle from the vertical rises to 38.0° at 0.35 m from the
-centreline, then turns back to 35.0° at the tip. (b) Sections near the right tip at three stations: inboard, the
-lower surface (dashed) is below the upper one (solid), as it must be. Near the edge it rises above it (red). The
-dotted line is the trimmed solid. (c) The fold along the body: it starts 1.5 m from the nose and grows to a strip
-3.7 cm wide at the base, where the lower surface is up to about 7 cm above the upper.*
+*The step-18 shape. (a) The leading edge seen from the design cone's axis: its angle from the vertical rises to 38.0°
+at 0.35 m from the centreline, then turns back to 35.0° at the tip. (b) Sections near the right tip at three
+stations: inboard, the lower surface (dashed) is below the upper one (solid), as it must be. Near the edge it rises
+above it (red). The dotted line is the trimmed solid. (c) The fold along the body: it starts 1.5 m from the nose and
+grows to a strip 3.7 cm wide at the base, where the lower surface is up to about 7 cm above the upper.*
 
 In a cone-derived waverider, each lower-surface streamline stays in its own **meridional plane**, the plane through
 the cone's axis and its starting point on the leading edge (conical flow has no swirl). Seen from the axis, the
 streamline keeps the angle of its leading-edge point and moves outward as it goes aft. For the lower surface to stay
-under the upper one, that angle must **increase** all the way to the tip. Panel (a) shows that ours does not: it
-peaks at 38° and comes back to 35°. Streamlines leaving the leading edge around the peak therefore run outboard of
-the tip's leading edge and come out *above* the upper surface. The panel mesh simply overlaps itself there. A solid
-cannot, so `lv/wr_cad.py` trims it: the lower surface is kept at least 5 mm below the upper one, tapering to zero at
-the edge (`trim_fold`).
+under the upper one, that angle must **increase** all the way to the tip. Panel (a) shows that the step-18 shape's
+did not: it peaked at 38° and came back to 35°. Streamlines leaving the leading edge around the peak ran outboard of
+the tip's leading edge and came out *above* the upper surface. The panel mesh simply overlapped itself there. A
+solid cannot, so the first CAD model trimmed it: the lower surface kept at least 5 mm below the upper one, tapering to
+zero at the edge (`trim_fold`, still in `lv/wr_cad.py` as a check).
 
-What it means for the flight model: the aerodynamic tables include pressures on panels that cannot exist. At the
-design point (Mach 14, α 0°) they carry 3.8 % of the planform and of the lift. Along the entry, computed with the
+What it meant for the flight model: the aerodynamic tables included pressures on panels that cannot exist. At the
+design point (Mach 14, α 0°) they carried 3.8 % of the planform and of the lift. Along the entry, computed with the
 same panel method as the tables:
 
 | Flight condition | Fold's share of lift | Fold's pitching moment about the CG | Extra flap to trim it out |
@@ -6881,40 +6888,81 @@ same panel method as the tables:
 | Mach 10, α 20° | 1.7 % | −0.0027 | 1.7° |
 | Mach 5, α 12° | 1.5 % | −0.0016 | 1.2° |
 
-The lift error is well inside the campaign's ±10 % normal-force cases (26.8). The pitching moment is not small,
-though. The fold panels sit aft (their centroid is 2.34 m from the nose, against the CG's 1.65 m), so they push the
-nose down by up to **twice the ±0.002 pitching-moment dispersion** the entry campaign flew. A buildable waverider
-without them is less nose-heavy than the tables say. To hold the same α it needs about 2° more trailing-edge-down
-flap at Mach 20, out of ±30° of travel. So it is a trim bias, not a control problem, but it is the kind of error the
-model uncertainty must cover. It also costs a little more flap heating.
-
-The proper fix is in the shape generator (`lv/waverider.py`): choose leading-edge curves whose meridional angle
-increases monotonically to the tip, a constraint the design search can impose. Step 1 trims the fold and records it.
-
-**Fixing it at the source costs volume.** For the power-law leading edge of 22.3, the angle increases all the way to
-the tip only if the centre depth satisfies hc ≥ (1 − 1/n)·cos φ<sub>tip</sub> (hc as a fraction of the shock
-radius). The chosen shape (n = 2.5, φ<sub>tip</sub> 35°) would need hc ≥ 0.49; it has 0.30. So did every shape of the
-step-18 refinement, which looked only at n = 2.5 to 5 with hc ≤ 0.3. The search was run again with this check, and
-with the panel mesh closed: each surface's normals are now oriented as a whole, where step 18 flipped them triangle
-by triangle and got the steep panels near the tips wrong. Over 704 shapes of the original grid and 1,035 new ones
-aimed at thick, fold-free shapes, the largest fold-free shape that fits the fairing holds **0.293 m³**, 15 % less than
-the HL-20's 0.343. The chosen shape reached its volume only by folding. Under the search's conditions (Mach 15, 10 mm
-edges) the best fold-free candidate (design Mach 18, 12° shock, φ<sub>tip</sub> 40°, hc 0.22, n = 1.4; 2.85 m long,
-1.00 m span) has a best L/D of 4.09, against 3.86 for the folded shape.
-
-This is a real design trade: a vehicle that is a waverider everywhere, and slightly more efficient, against 15 %
-less room. **The waverider is being redesigned around the fold-free shape** (step 23 continues). Chapters 22 to 26
-will be re-flown with it, and the mass budget of 210 kg has to fit in 0.29 m³, which step 2 of this chapter will
-check.
+The lift error was well inside the campaign's ±10 % normal-force cases (26.8). The pitching moment was not small:
+the fold panels sat aft (their centroid 2.34 m from the nose, against the CG's 1.65 m), so they pushed the nose
+down by up to **twice the ±0.002 pitching-moment dispersion** the entry campaign flew. A trim bias of about 2° of
+flap, not a control problem, but the kind of error the model uncertainty must cover.
 
 **3. The elevons reach into a body too thin for them.** The elevons run out to 0.43 m from the centreline (23.2).
-Near the base, the trimmed body there is thinner than the 3 cm flap: 1.0 cm thick at 0.43 m at the hinge line
-(x = 2.60 m). Thinner than 3 cm already starts at 0.421 m. That is why each elevon breaks through the upper surface
-in the pictures. A hinge, its fitting and an actuator need depth, so the mechanisms step (27.5) will have to pull the
-elevon's outer end inboard, or taper the flap. Either way that changes the elevon's area and moment arm, so it
-changes Lδa and Nδa, the two derivatives chapter 26 was built around (26.5).
+Near the tips the body is thinner than the 3 cm flap: at the hinge line (x = 2.63 m) it is 2.0 cm thick at 0.43 m,
+and thinner than 3 cm from 0.420 m outward. That is why each elevon breaks through the upper surface in the pictures,
+on the step-18 shape and on the fold-free one alike. A hinge, its fitting and an actuator need depth, so the
+mechanisms step (27.6) will have to pull the elevon's outer end inboard, or taper the flap. Either way that changes
+the elevon's area and moment arm, so it changes Lδa and Nδa, the two derivatives chapter 26 was built around (26.5).
 
-### 27.4 Opening the model in FreeCAD
+### 27.4 The redesign: a waverider without the fold
+
+**The rule.** For the power-law leading edge of 22.3, the meridional angle increases all the way to the tip only if
+the centre depth satisfies hc ≥ (1 − 1/n)·cos φ<sub>tip</sub> (hc as a fraction of the shock radius, n the curve's
+exponent, φ<sub>tip</sub> the tip's angle). The step-18 shape (n = 2.5, φ<sub>tip</sub> 35°) would have needed
+hc ≥ 0.49; it had 0.30. So did every shape of the step-18 refinement, which looked only at n = 2.5 to 5 with
+hc ≤ 0.3: the search could not have found a buildable shape there. The shape generator (`lv/waverider.py`) now reports
+for every shape whether its angle turns back, and the search records it.
+
+**The price is volume.** The search was run again with the check and the closed mesh: the 704 shapes of the
+original grid and 1,035 new ones aimed at thick, fold-free shapes (centre depths 0.06 to 0.26, exponents 0.8 to 1.4).
+The largest fold-free shape that fits the fairing holds **0.293 m³**, 15 % less than the HL-20's 0.343. The step-18
+shape had reached its volume only by folding. The new shape is that largest one: design Mach 18, 12° shock,
+φ<sub>tip</sub> 40°, hc 0.22, n = 1.4. Chapter 22's requirement, "hold the HL-20's volume", cannot be met by a
+fold-free shape of this family in this fairing, so it is relaxed: the 210 kg mass budget has to fit in 0.29 m³,
+which step 2 will check.
+
+![The step-18 shape and the fold-free one](docs/wr_cad_redesign.png)
+
+*(a) The base seen from behind: the step-18 lower surface (dashed orange) curls up past the upper one near the tips;
+the fold-free one stays below everywhere. (b) The leading edge's meridional angle: the new one rises to the tip.
+(c) The centreline profile: the new body is slightly deeper. (d) The planform: the new body is more slender.*
+
+| | Step 18 | Fold-free (step 23) |
+|---|---|---|
+| Length, span | 2.82 m, 0.98 m | 2.85 m, 1.00 m |
+| Planform, base depth | 1.82 m², 0.49 m | 1.62 m², 0.52 m |
+| Volume (closed mesh) | 0.339 m³ (0.354 as counted then) | 0.294 m³ |
+| Best L/D of the bare shape, Mach 15, 50 km, 40 mm edges | 2.87 | 3.17 |
+| Neutral point, subsonic / hypersonic | 52–53 % / 60 % of the length | 59–60 % / 63 % |
+| Chosen CG | 58.5 % | 61.5 % |
+| Nose ballast, payload | 4.4 kg, 25.7 kg at 1.45 m | none, 30.1 kg at 1.77 m |
+| Inertias Ixx, Iyy, Izz, Ixz | 7.8, 90.8, 93.9, −9.3 kg m² | 6.9, 81.0, 83.2, −8.5 kg m² |
+| Subsonic pitch stiffness, α 8° (Cmα per degree) | +0.0019 (unstable) | +0.0008 (unstable) |
+| Pitch divergence at 110 m/s, 3 km (time to double) | 0.15 s | 0.24 s |
+| Hypersonic trim, Mach 10–25, α 25° (elevons, body flap −15°) | −10.5 to −11.1° | −9.7 to −10.5° |
+| Cnβ,dyn, Mach 15, α 25° (per degree) | +0.0093 | +0.0067 |
+| LCDP, Mach 15, α 25° | −0.0030 | −0.0015 |
+| Sea-level glide, best L/D | 3.82 at 80 m/s | 3.93 at 90 m/s |
+
+**The CG, chosen again.** The new body's neutral points are further aft. With the CG left at 58.5 %, the vehicle would be stable subsonically, but at entry angle of attack so nose-heavy
+that the elevons could not trim it inside their ±30° (the vehicle report shows it). Chapter 23's criterion was kept
+(23.4): elevons near −10° at Mach 12–25 and α 25° with the body flap at −15°, leaving room for control both ways. That
+puts the CG at 61.5 %, again 1.5 % of the length ahead of the hypersonic neutral point. The mass budget then wants
+**negative** nose ballast (−10.6 kg): the items alone sit too far forward. So the ballast goes, the payload moves aft
+to 1.77 m where it balances, and the propellant tanks move to the new CG so the CG still does not move as they empty.
+
+**What it means for control.** The plant the flight software meets changes in three ways:
+
+- **Subsonic pitch is less unstable**: static margin about −2.5 % (was about −6 %), the divergence doubling in
+  0.24 s instead of 0.15 s at 110 m/s. Chapter 24's partial dynamic inversion cancels whatever its onboard model says,
+  and the onboard tables are generated from the vehicle model, so the law carries over unchanged.
+- **The adverse yaw of the ailerons is halved** at entry (LCDP −0.0015 against −0.0030). Chapter 26's problem is
+  still there, smaller.
+- **Directional stability is lower** at entry (Cnβ,dyn +0.0067 against +0.0093) but still clearly positive.
+
+**Re-flying chapters 22 to 26.** Everything downstream regenerates from the vehicle model. The first results: the
+landing flies unchanged (touchdown 432 m past the threshold at 1.37 m/s, stop at 1005 m), and chapter 24's campaign
+repeats its pattern, 18 of 20 cases landing, with the same two slow-actuator cases (30°/s and 20°/s) departing as the
+linear analysis predicts. TAEM, the entry and the chapter 22 comparison are being re-flown; the chapters' numbers
+will be updated with them.
+
+### 27.5 Opening the model in FreeCAD
 
 `cad/waverider_oml.step` holds six solids: `body` (with the fixed fins), `bf`, `elr`, `ell`, `rur` and `rul`,
 coloured as in the pictures. Units are millimetres, in launchsim's structural frame: x aft from the nose, y right,
@@ -6922,15 +6970,15 @@ z up (z = 0 is the design cone's axis, above the vehicle). To look at it on anot
 there and open the file in FreeCAD (File → Open). Things worth doing with it:
 
 - **Part → Cross-sections** along x shows the stations' shape, including the thin tips near the base.
-- **Measure** the depth at the avionics bay (x = 850 mm: 140.6 mm) or the elevon's outer end.
+- **Measure** the depth at the avionics bay (x = 850 mm: 148.6 mm) or the elevon's outer end.
 - Hide `body` to see the flaps as the slabs of lower skin they are.
 
-### 27.5 What comes next
+### 27.6 What comes next
 
 | Step | What | What it gives the simulation |
 |---|---|---|
-| 1 (this one) | Outer mould line as a solid, checked against the aerodynamics | The volume correction, the fold, the elevon span problem |
-| 2 | Inner mould line and internal arrangement: thermal protection thickness inward, frames and spars, tanks, avionics, battery, gear wells, ballast; interference checks | The CG and inertias from real geometry, compared with the mass budget's (23.4) |
+| 1 (done) | Outer mould line as a solid, checked against the aerodynamics | The volume correction, the fold and the redesign, the elevon span problem |
+| 2 | Inner mould line and internal arrangement: thermal protection thickness inward, frames and spars, tanks, avionics, battery, gear wells; interference checks | Whether 210 kg fits in 0.29 m³; the CG and inertias from real geometry, compared with the mass budget's (23.4) |
 | 3 | Structure and thermal protection sized on the entry's heat and loads: leading-edge parts at 40 mm radius, tiles and blankets, expansion gaps, hot or cold structure | The mass of the structure; where the IML loses depth |
 | 4 | Mechanisms: hinges, coves and gap seals, actuators sized on the logged hinge moments and rates, gear retraction and doors | Actuator bandwidth and rate limits, surface areas that changed |
 | 5 | Close the loop: CAD mass properties into `lv/wr_vehicle.py`, campaigns flown again | What the mechanical design costs the control system |
@@ -6941,9 +6989,10 @@ What step 1 assumes:
   parts come in step 3, as separate parts.
 - **No gaps** at the hinge lines and no seals. The coves are exactly the flaps' size.
 - **Flap and fin thicknesses** (3 cm and 16 mm) and the fin and rudder sections are ASSUMED.
-- **The fold is trimmed, not fixed** (27.3).
 
 ```
 python3 -m pip install --target .cadlib cadquery              # once: CadQuery, OpenCASCADE and VTK (about 1.1 GB, gitignored)
-python3 lv/wr_cad.py                                          # the solid, the checks, cad/waverider_oml.step and the figures of 27.2-27.3
+python3 lv/waverider.py --search                              # the design search with the fold check (results/waverider/search*.npy)
+python3 lv/wr_vehicle.py                                      # the vehicle on the fold-free shape: tables, JSBSim model, report
+python3 lv/wr_cad.py                                          # the solid, the checks, cad/waverider_oml.step and the figures of 27.2-27.4
 ```

@@ -170,7 +170,7 @@ class Waverider:
 	the vehicle is scaled to `length` (nose to base). Frame: structural (x aft from the nose, y right, z up), the cone
 	axis above the vehicle."""
 
-	def __init__(self, Md=14.0, beta=12.0, hc=0.30, phi_tip=35.0, n=2.5, length=2.82, ny=41, nx=36, r_le=0.010):
+	def __init__(self, Md=18.0, beta=12.0, hc=0.22, phi_tip=40.0, n=1.4, length=2.85, ny=41, nx=36, r_le=0.010):
 		self.Md, self.beta_d, self.hc_f, self.phi_tip, self.n, self.r_le = Md, beta, hc, phi_tip, n, r_le
 		b = math.radians(beta)
 		cone, _, (TH, VR, VT, cp_of) = taylor_maccoll(Md, [b])
@@ -191,6 +191,14 @@ class Waverider:
 		out = rr > Rs                                              # outside the shock near the tips: onto it
 		ys, zu = np.where(out, ys * Rs / rr, ys), np.where(out, zu * Rs / rr, zu)
 		rr = np.minimum(rr, Rs)
+		# the leading edge's meridional angle (seen from the cone axis) must increase from the centre to the tips: each
+		# lower-surface streamline stays at the angle of its leading-edge point, so where the angle turns back, the
+		# streamlines from inboard run outboard of the edge and the lower surface comes out above the upper one (the
+		# fold of README 27.3). For the power-law trace this holds when hc >= (1 - 1/n) cos(phi_tip)
+		ph = np.arctan2(np.abs(ys), -zu)
+		half = ph[ny // 2:]
+		self.le_phi_turn = float(math.degrees(half.max() - half[-1]))          # how far the angle turns back [deg]
+		self.monotone = bool(np.all(np.diff(half) >= -1e-9))
 		xle = rr / math.tan(b)                                    # the leading edge: on the shock cone
 		x0 = xle.min()
 		scale = length / (1.0 - x0)
@@ -263,11 +271,15 @@ class Waverider:
 		self.cp_design = np.array(cpx)[ok]
 		n = n / (2 * area[:, None])
 		cen = T.mean(axis=1)
-		# orient outward: upper surface normals up, lower down, base aft
-		want = np.where(self.part == "upper", 1.0, np.where(self.part == "lower", -1.0, 0.0))
-		flip = np.where(self.part == "base", n[:, 0] < 0, n[:, 2] * want < 0)
-		n[flip] *= -1
-		T[flip] = T[flip][:, [0, 2, 1]]
+		# orient outward, a whole surface at a time (each is wound consistently): the upper surface up, the lower down,
+		# the base aft, judged on the surface's area-weighted mean normal. (Until step 23 this was decided triangle by
+		# triangle on the sign of n_z, which flipped steep lower panels near the tips the wrong way: the mesh was not
+		# closed, and its volume came out 4 % high; README 27.3)
+		for name, k, sg in (("upper", 2, 1.0), ("lower", 2, -1.0), ("base", 0, 1.0)):
+			sel = self.part == name
+			if sel.any() and (n[sel, k] * area[sel]).sum() * sg < 0:
+				n[sel] *= -1
+				T[sel] = T[sel][:, [0, 2, 1]]
 		self.T, self.n, self.area, self.cen = T, n, area, cen
 		# distance from the leading edge along x, for skin friction
 		ys = self.up[:, 0, 1]
@@ -467,7 +479,7 @@ def design_search(out=None):
 							continue
 						if not np.isfinite(ld) or w.volume <= 0:
 							continue
-						rows.append((Md, beta, phi, hc, n, L, w.span, w.volume, w.planform, ld, al, CL, CD))
+						rows.append((Md, beta, phi, hc, n, L, w.span, w.volume, w.planform, ld, al, CL, CD, float(w.monotone)))
 	R = np.array(rows)
 	if out:
 		np.save(out, R)
@@ -475,13 +487,17 @@ def design_search(out=None):
 
 
 def design_refine(out=None):
-	"""the refinement around the best shapes of design_search that hold the HL-20's volume"""
+	"""the refinement where the coarse search's shapes approach the HL-20's volume, among shapes whose leading-edge
+	angle increases to the tips (hc >= (1 - 1/n) cos(phi_tip)): small centre depths, curve exponents near 1 (step 23;
+	until then the refinement had n 2.5-5 with hc <= 0.3, none of which can be built without the fold of README 27.3)"""
 	rows = []
-	for Md in (12.0, 14.0, 18.0):
-		for beta in (11.0, 12.0, 13.0):
-			for phi in (30.0, 35.0, 40.0):
-				for hc in (0.12, 0.2, 0.3):
-					for n in (2.5, 3.5, 5.0):
+	for Md in (10.0, 14.0, 18.0):
+		for beta in (12.0, 13.0, 14.0, 15.0, 16.0):
+			for phi in (30.0, 35.0, 40.0, 45.0):
+				for hc in (0.06, 0.10, 0.14, 0.18, 0.22, 0.26):
+					for n in (0.8, 1.0, 1.2, 1.4):
+						if hc < (1 - 1 / n) * math.cos(math.radians(phi)) - 1e-9:
+							continue
 						try:
 							w1 = Waverider(Md, beta, hc, phi, n, length=1.0, ny=25, nx=20)
 							L = fit_length(w1)
@@ -490,7 +506,7 @@ def design_refine(out=None):
 						except (ValueError, FloatingPointError, IndexError):
 							continue
 						if np.isfinite(ld) and w.volume > 0:
-							rows.append((Md, beta, phi, hc, n, L, w.span, w.volume, w.planform, ld, al, CL, CD))
+							rows.append((Md, beta, phi, hc, n, L, w.span, w.volume, w.planform, ld, al, CL, CD, float(w.monotone)))
 	R = np.array(rows)
 	if out:
 		np.save(out, R)

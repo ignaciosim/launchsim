@@ -54,6 +54,7 @@ from OCP.TopExp import TopExp_Explorer  # noqa: E402
 from OCP.TopoDS import TopoDS  # noqa: E402
 from OCP.gp import gp_Dir, gp_Pln, gp_Pnt  # noqa: E402
 
+import waverider as W  # noqa: E402
 import wr_vehicle as V  # noqa: E402
 
 CAD_DIR = os.path.join(ROOT, "cad")
@@ -451,6 +452,65 @@ def plot_fold(path):
 	plt.close(fig)
 
 
+STEP18 = dict(Md=14.0, beta=12.0, hc=0.30, phi_tip=35.0, n=2.5, length=2.82)   # the shape chapters 22-26 first flew
+
+
+def plot_redesign(path):
+	"""the step-18 shape against the fold-free one: the base seen from behind, the leading edge's meridional angle,
+	the side profile and the planform"""
+	import matplotlib
+	matplotlib.use("Agg")
+	import matplotlib.pyplot as plt
+	shapes = [("step 18 (folds)", W.Waverider(r_le=V.R_LE, ny=41, nx=40, **STEP18), "#c2562f"),
+	          ("fold-free (step 23)", WR, "#1c3d6e")]
+	fig, axs = plt.subplots(2, 2, figsize=(13, 8.2))
+	for name, w, col in shapes:
+		jc = w.up.shape[0] // 2
+		ax = axs[0, 0]
+		ax.plot(w.up[:, -1, 1], w.up[:, -1, 2], "-", color=col, lw=1.6, label=name + ": upper")
+		ax.plot(w.lo[:, -1, 1], w.lo[:, -1, 2], "--", color=col, lw=1.3, label="lower (streamline ends)")
+		ax = axs[0, 1]
+		half = w.up[jc:, 0]
+		ang = np.degrees(np.arctan2(half[:, 1], -half[:, 2]))
+		ax.plot(half[:, 1], ang, "-", color=col, lw=1.6, label="%s (turns back %.1f deg)" % (name, w.le_phi_turn))
+		ax = axs[1, 0]
+		ax.plot(w.up[jc, :, 0], w.up[jc, :, 2], "-", color=col, lw=1.6, label=name)
+		ax.plot(w.lo[jc, :, 0], w.lo[jc, :, 2], "-", color=col, lw=1.6)
+		ax = axs[1, 1]
+		le = w.up[:, 0]
+		ax.plot(le[:, 0], le[:, 1], "-", color=col, lw=1.6,
+		        label="%s: %.2f m, span %.2f m, %.3f m3, planform %.2f m2" % (name, w.length, w.span, w.volume, w.planform))
+		ax.plot([w.length, w.length], [-w.span / 2, w.span / 2], "-", color=col, lw=1.6)
+	ax = axs[0, 0]
+	ax.set_aspect("equal")
+	ax.set_xlabel("y [m]"), ax.set_ylabel("z [m] (z = 0: the design cone's axis)")
+	ax.set_title("(a) the base, seen from behind", fontsize=10)
+	ax.legend(fontsize=7.5, loc="lower center", ncol=2)
+	ax.grid(alpha=0.3)
+	ax = axs[0, 1]
+	ax.set_xlabel("leading-edge point, y [m]"), ax.set_ylabel("meridional angle [deg]")
+	ax.set_title("(b) the leading edge seen from the cone axis: the angle must rise to the tip", fontsize=10)
+	ax.legend(fontsize=8)
+	ax.grid(alpha=0.3)
+	ax = axs[1, 0]
+	ax.set_aspect("equal")
+	ax.set_xlabel("x [m]"), ax.set_ylabel("z [m]")
+	ax.set_title("(c) centreline profile", fontsize=10)
+	ax.legend(fontsize=8)
+	ax.grid(alpha=0.3)
+	ax = axs[1, 1]
+	ax.set_aspect("equal")
+	ax.set_xlabel("x [m]"), ax.set_ylabel("y [m]")
+	ax.set_title("(d) planform (leading edge and base)", fontsize=10)
+	ax.legend(fontsize=7.5, loc="lower left")
+	ax.grid(alpha=0.3)
+	fig.suptitle("The redesign: the step-18 waverider and the fold-free one (design Mach 18, 12 deg shock, tip 40 deg, "
+	             "hc 0.22, n 1.4)", fontsize=11)
+	fig.tight_layout(rect=(0, 0, 1, 0.96))
+	fig.savefig(path, dpi=110)
+	plt.close(fig)
+
+
 def main():
 	ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 	ap.add_argument("--no-render", action="store_true")
@@ -469,9 +529,13 @@ def main():
 		png = os.path.join(ROOT, "docs", "wr_cad_steps.png")
 		render_process(body, parts, png)
 		print(os.path.relpath(png, ROOT))
-		png = os.path.join(ROOT, "docs", "wr_cad_fold.png")
-		plot_fold(png)
+		png = os.path.join(ROOT, "docs", "wr_cad_redesign.png")
+		plot_redesign(png)
 		print(os.path.relpath(png, ROOT))
+		if max(neg for _, _, neg in fold_extent()) > 0:          # only a shape that folds (the step-18 shape) has the figure
+			png = os.path.join(ROOT, "docs", "wr_cad_fold.png")
+			plot_fold(png)
+			print(os.path.relpath(png, ROOT))
 
 
 if __name__ == "__main__":

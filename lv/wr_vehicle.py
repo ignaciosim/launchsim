@@ -39,10 +39,11 @@ G = W.G
 
 # ---------------------------------------------------------------------------------------------- the shape
 R_LE = 0.040                                # leading-edge and nose radius [m] (step 18: the 2,400 K choice)
-WR = W.Waverider(r_le=R_LE, ny=41, nx=40)   # the step-18 vehicle
+WR = W.Waverider(r_le=R_LE, ny=41, nx=40)   # the vehicle: the fold-free shape of step 23 (README 27.3), the defaults of W.Waverider
 LENGTH, SPAN, S_REF = WR.length, WR.span, WR.planform
 C_REF, B_REF = LENGTH, SPAN
-X_REF, Z_REF = 0.62 * LENGTH, -0.50         # aerodynamic reference point (structural) [m]: see the README for the choice
+X_REF = 0.62 * LENGTH                       # aerodynamic reference point (structural) [m]: see the README for the choice
+Z_REF = 0.5 * (WR.up[WR.up.shape[0] // 2, -1, 2] + WR.lo[WR.lo.shape[0] // 2, -1, 2])   # ... at mid-depth of the base
 
 # control surfaces (ASSUMED sizes, see the README): flaps hinge on the lower surface at X_HINGE; the rows of the
 # step-18 mesh (meridional planes, numbered from the left tip) give their spanwise extent
@@ -636,7 +637,7 @@ def build_tables(verbose=True):
 
 def aero_key():
 	"""what the tables depend on: a change here rebuilds them (about 10 minutes)"""
-	return repr((R_LE, X_REF, Z_REF, X_HINGE, sorted(FLAPS.items()), sorted(FIN.items()), sorted(SURF_LIM.items()),
+	return repr((R_LE, (WR.Md, WR.beta_d, WR.hc_f, WR.phi_tip, WR.n, WR.length), X_REF, Z_REF, X_HINGE, sorted(FLAPS.items()), sorted(FIN.items()), sorted(SURF_LIM.items()),
 	             list(AL_S), list(AL_H), list(M_H), list(HB), list(M_F), list(RE_F), M_BLEND, "v1"))
 
 
@@ -652,7 +653,7 @@ def thickness(x):
 	return WR.up[j, 0, 2] - float(np.interp(x, WR.lo[j, :, 0], WR.lo[j, :, 2]))
 
 
-X_CG_TARGET = 0.585 * LENGTH                 # the chosen centre of gravity (README 23.5: the trade)
+X_CG_TARGET = 0.615 * LENGTH                 # the chosen centre of gravity (README 23.4: the trade; 58.5 % before the fold-free shape of step 23)
 X_BALLAST = 0.40                             # tungsten in the nose, where the body is 6 cm thick
 MASS_TOTAL = 210.0                           # the launcher's payload + kick stage, as the HL-20 demonstrator
 
@@ -675,7 +676,8 @@ MASS_ITEMS = [
 	("orbital engine (150 N)", 3.0, 2.78, "propulsion"),
 	("orbital-engine tanks and pressurant, dry", 5.0, 1.70, "propulsion"),
 ]
-RCS_PROP, OMS_PROP, X_PROP = 4.0, 28.5, 1.70   # propellant [kg], tanks at the CG (the CG does not move as it burns)
+RCS_PROP, OMS_PROP = 4.0, 28.5                 # propellant [kg]
+X_PROP = round(X_CG_TARGET, 2)                 # the tanks at the CG (the CG does not move as it burns)
 X_PAYLOAD = 1.45                               # the payload bay: the deepest volume ahead of the tanks
 
 
@@ -707,8 +709,12 @@ def mass_budget():
 	# payload p at X_PAYLOAD and ballast b at X_BALLAST: p + b = MASS_TOTAL - m0, moments to the target
 	A = np.array([[1.0, 1.0], [X_PAYLOAD, X_BALLAST]])
 	p, b = np.linalg.solve(A, [MASS_TOTAL - m0, MASS_TOTAL * X_CG_TARGET - mx])
+	xp = X_PAYLOAD
+	if b < 0.0:                                  # the CG wants to be further aft than the items put it: no ballast, and
+		b, p = 0.0, MASS_TOTAL - m0              # the payload moves aft to where it balances (the fold-free shape, step 23)
+		xp = (MASS_TOTAL * X_CG_TARGET - mx) / p
 	out.append(("nose ballast (tungsten)", b, np.array([[X_BALLAST, 0, mid_z(X_BALLAST)]]), np.array([1.0]), "ballast"))
-	out.append(("payload", p, np.array([[X_PAYLOAD, 0, mid_z(X_PAYLOAD)]]), np.array([1.0]), "payload"))
+	out.append(("payload", p, np.array([[xp, 0, mid_z(xp)]]), np.array([1.0]), "payload"))
 	return out
 
 
@@ -738,14 +744,18 @@ def mass_properties(without=()):
 # ------------------------------------------------------------------------- landing gear, reaction jets
 # Tricycle gear (ASSUMED). The waverider's keel deepens toward the base, so the main legs are long (32 cm) to keep the
 # tail off the runway up to ~15 deg of pitch; the nose leg is long too to set the vehicle level on the ground.
-GEAR = {"nose": (0.85, 0.0, -0.92), "main": (2.10, 0.30, -0.935),           # x, y, contact z [m]
+_Z_TAIL = float(WR.lo[WR.lo.shape[0] // 2, -1, 2])                             # the lowest point of the base
+_Z_MAIN = _Z_TAIL - (LENGTH - 2.10) * math.tan(math.radians(14.7))                # the base clears the runway to 14.7 deg
+GEAR = {"nose": (0.85, 0.0, _Z_MAIN + 0.015), "main": (2.10, 0.30, _Z_MAIN),      # x, y, contact z [m] (nose 15 mm higher)
         "k_main": 30000.0, "c_main": 1800.0, "k_nose": 14000.0, "c_nose": 800.0}
 # 12 x 5 N jets in two pods in the base, either side of the body flap (as the HL-20's): up, down and outboard
 RCS_F = 5.0
 RCS_POD_X, RCS_POD_Y = 2.80, 0.30
 RCS_JETS = []
 for _side, _sg in (("R", 1.0), ("L", -1.0)):
-	_zt, _zb = float(_upper_z(RCS_POD_Y)) - 0.04, -0.58
+	_zt = float(_upper_z(RCS_POD_Y)) - 0.04
+	_jr = int(np.argmin(np.abs(WR.lo[:, -1, 1] - RCS_POD_Y)))
+	_zb = float(WR.lo[_jr, -1, 2]) + 0.10                                    # 10 cm above the lower surface at the base
 	for _k, _dx in enumerate((-0.03, 0.03)):
 		RCS_JETS.append(("%s-U%d" % (_side, _k + 1), (RCS_POD_X + _dx, _sg * RCS_POD_Y, _zb + 0.02), (0.0, 0.0, 1.0)))
 		RCS_JETS.append(("%s-D%d" % (_side, _k + 1), (RCS_POD_X + _dx, _sg * RCS_POD_Y, _zt), (0.0, 0.0, -1.0)))
