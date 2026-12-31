@@ -6889,9 +6889,23 @@ flap at Mach 20, out of ±30° of travel. So it is a trim bias, not a control pr
 model uncertainty must cover. It also costs a little more flap heating.
 
 The proper fix is in the shape generator (`lv/waverider.py`): choose leading-edge curves whose meridional angle
-increases monotonically to the tip, a constraint the design search can impose. It would change the
-shape slightly, and with it the tables and every result in chapters 22 to 26. Step 1 does not take that on: it
-trims the fold and records it.
+increases monotonically to the tip, a constraint the design search can impose. Step 1 trims the fold and records it.
+
+**Fixing it at the source costs volume.** For the power-law leading edge of 22.3, the angle increases all the way to
+the tip only if the centre depth satisfies hc ≥ (1 − 1/n)·cos φ<sub>tip</sub> (hc as a fraction of the shock
+radius). The chosen shape (n = 2.5, φ<sub>tip</sub> 35°) would need hc ≥ 0.49; it has 0.30. So did every shape of the
+step-18 refinement, which looked only at n = 2.5 to 5 with hc ≤ 0.3. The search was run again with this check, and
+with the panel mesh closed: each surface's normals are now oriented as a whole, where step 18 flipped them triangle
+by triangle and got the steep panels near the tips wrong. Over 704 shapes of the original grid and 1,035 new ones
+aimed at thick, fold-free shapes, the largest fold-free shape that fits the fairing holds **0.293 m³**, 15 % less than
+the HL-20's 0.343. The chosen shape reached its volume only by folding. Under the search's conditions (Mach 15, 10 mm
+edges) the best fold-free candidate (design Mach 18, 12° shock, φ<sub>tip</sub> 40°, hc 0.22, n = 1.4; 2.85 m long,
+1.00 m span) has a best L/D of 4.09, against 3.86 for the folded shape.
+
+This is a real design trade: a vehicle that is a waverider everywhere, and slightly more efficient, against 15 %
+less room. **The waverider is being redesigned around the fold-free shape** (step 23 continues). Chapters 22 to 26
+will be re-flown with it, and the mass budget of 210 kg has to fit in 0.29 m³, which step 2 of this chapter will
+check.
 
 **3. The elevons reach into a body too thin for them.** The elevons run out to 0.43 m from the centreline (23.2).
 Near the base, the trimmed body there is thinner than the 3 cm flap: 1.0 cm thick at 0.43 m at the hinge line
