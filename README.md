@@ -173,6 +173,15 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [The schedule (28.10)](chapters/28-building-the-waverider-the-factory.md#2810-the-schedule)
     - [The quality system that runs through all of it (28.11)](chapters/28-building-the-waverider-the-factory.md#2811-the-quality-system-that-runs-through-all-of-it)
     - [What is assumed (28.12)](chapters/28-building-the-waverider-the-factory.md#2812-what-is-assumed)
+29. [The waverider's avionics in detail: power and interfaces](chapters/29-the-waveriders-avionics-power-and-interfaces.md#29-the-waveriders-avionics-in-detail-power-and-interfaces)
+    - [The electrical architecture (29.1)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#291-the-electrical-architecture)
+    - [What the surfaces cost: hinge moments (29.2)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#292-what-the-surfaces-cost-hinge-moments)
+    - [The actuators (29.3)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#293-the-actuators)
+    - [The loads, phase by phase (29.4)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#294-the-loads-phase-by-phase)
+    - [The battery (29.5)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#295-the-battery)
+    - [How long in orbit (29.6)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#296-how-long-in-orbit)
+    - [Interfaces (next) (29.7)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#297-interfaces-next)
+    - [What is assumed (29.8)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#298-what-is-assumed)
 
 ---
 

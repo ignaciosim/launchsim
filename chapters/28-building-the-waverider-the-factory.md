@@ -364,4 +364,4 @@ management, applied to atoms.
 
 ---
 
-*[Contents](../README.md#contents) · [← 27. From sketch to solid: the waverider's mechanical design (step 23)](27-from-sketch-to-solid-the-waveriders.md)*
+*[Contents](../README.md#contents) · [← 27. From sketch to solid: the waverider's mechanical design (step 23)](27-from-sketch-to-solid-the-waveriders.md) · [29. The waverider's avionics: power and interfaces →](29-the-waveriders-avionics-power-and-interfaces.md)*
