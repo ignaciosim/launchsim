@@ -158,7 +158,8 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [Touchdown on skids: the derotation (27.10)](chapters/27-from-sketch-to-solid-the-waveriders.md#2710-touchdown-on-skids-the-derotation)
     - [The crosswind on skids (parked) (27.11)](chapters/27-from-sketch-to-solid-the-waveriders.md#2711-the-crosswind-on-skids-parked)
     - [The skid gear as parts (27.12)](chapters/27-from-sketch-to-solid-the-waveriders.md#2712-step-3a-the-skid-gear-as-parts)
-    - [What comes next (27.13)](chapters/27-from-sketch-to-solid-the-waveriders.md#2713-what-comes-next)
+    - [The structure, and how it is built (27.13)](chapters/27-from-sketch-to-solid-the-waveriders.md#2713-step-3b-the-structure-and-how-it-is-built)
+    - [What comes next (27.14)](chapters/27-from-sketch-to-solid-the-waveriders.md#2714-what-comes-next)
 
 ---
 

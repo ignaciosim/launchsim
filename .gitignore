@@ -8,3 +8,4 @@ aircraft/spaceplane/atmosphere.npy
 cfs/bundle/
 aircraft/waverider/aero.npz
 .cadlib/
+cad/wr_structure.step

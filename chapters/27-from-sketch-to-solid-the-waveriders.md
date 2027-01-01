@@ -923,13 +923,177 @@ cutters are not modelled yet, and they will use part of it.
 PYTHONPATH=.cadlib python3 lv/wr_gear.py     # parts, masses, loads, fit and fold checks, cad/wr_gear_*.step, docs/wr_gear_*.png
 ```
 
-### 27.13 What comes next
+### 27.13 Step 3b: the structure, and how it is built
+
+**The concept: a cold structure under a heat shield.** There are two ways to build an entry vehicle:
+
+- **A hot structure** (X-15, Dyna-Soar) carries its loads at the temperature the surface reaches. That means
+  nickel alloys, titanium or ceramic composites for the whole airframe.
+- **A cold structure** (the Shuttle, the X-37B, the HL-20) keeps the load-carrying parts below the temperature their
+  material can stand. Tiles, blankets and leading-edge parts keep the heat out.
+
+The waverider is a cold structure. Carbon-fibre laminate in a bismaleimide (BMI) resin works up to about 175–200 °C,
+and the 40 mm of tiles assumed in 27.6 is there to keep it below that. Only the parts that cannot be insulated are hot
+structure: the nose and the leading edges, in C/SiC (carbon fibre in a silicon carbide matrix). `lv/wr_struct.py`
+builds the parts, weighs them, and runs three checks: the frames against the units, the gear-bay walls against the
+folding legs, and the skin against the flight loads.
+
+| Part | Construction |
+|---|---|
+| Skin | CFRP sandwich, 12 mm: two 0.5 mm faces (4 plies of IM7/BMI) on 11 mm of aluminium honeycomb. The lower skin is one piece, because it is the tiles' substrate and must have no fastener heads or joints under them. The upper skin is three bolted access panels. |
+| Frames F2–F4 | CFRP ring frames, an I section 25 × 35 mm, cut back around the units they cross |
+| F1 and the base | Sandwich bulkheads. F1 is the tungsten nose mass's aft face. The base carries the launch-adapter ring. |
+| Gear-bay walls | 3 mm CFRP laminate, 75 mm tall, either side of each stowed leg. With the lower skin they form a box beam (the gear well) that takes the trunnion loads to the frames. |
+| Nose assembly | The body ahead of the inner mould line (x < 0.49 m) is too thin for tiles and skin, so it is a C/SiC hot structure with a ZrB₂-SiC tip (27.6) |
+| Leading edges | 16 C/SiC segments, 50 mm wide spanwise and up to 0.30 m long, with 2 mm expansion gaps, bolted to the skin's edge closeout |
+
+![Build sequence](../docs/wr_struct_build.png)
+
+**Frames and the packing.** Layout 4 put every unit 10 mm above the inner mould line, before there was any structure.
+A ring frame is 35 mm deep, so wherever a frame crosses a unit it is cut back to a few millimetres. The first main-skid
+frame sat at the bays' aft end, x 2.42 m. There the battery, the IMU and the star trackers all cross it, leaving
+**12 mm of frame at the floor, exactly where the skids' trunnions load it**. Lifting the battery and the IMU 30 mm onto a
+shelf would have worked. The star trackers cannot move: they are already against the roof.
+
+The frame moved instead, to x 2.35 m, just forward of the skids' pivots (x 2.37). The trunnion fittings now bolt to
+its aft face, the usual arrangement for a gear frame. Nothing else crosses it there. Each frame now keeps its full
+35 mm depth where its gear loads it:
+
+| Frame | x [m] | Full depth kept on | At its skid |
+|---|---|---|---|
+| F2, nose skid | 1.36 | 90 % of the perimeter | 35 mm |
+| F3, mid | 1.90 | 76 % | 34 mm |
+| F4, main skids | 2.35 | 95 % | 35 mm |
+
+The lesson for the layout step: reserve the frame stations before packing the units. Here the layout came first, and
+the frames had to find the gaps.
+
+**The gear bays, checked against the structure.** The bay walls found one more thing. At 83 % of its fold, the main
+skid's lock-strut collar (Ø 55 mm) swept into the 70 mm bay's wall. The main bays went to 80 mm, and no part now
+touches a wall along the fold. The check uses twelve poses per leg, with the legs of `lv/wr_gear.py` (27.12) and not the
+layout's bay boxes, which were sized for the wheeled legs and then the first skids and are now out of date.
+
+![Section at the main-skid frame, and the lower wall](../docs/wr_struct_section.png)
+
+**Loads.** The skin is a thin-walled beam: the two faces carry bending and axial load, the core keeps them apart.
+Section properties come from the inner mould line at each station, and the masses from the vehicle model's mass budget
+(`V.mass_budget()`, 191.7 kg at launch). The cases are:
+
+- **launch:** mounted at the base, nose up, 4.5 g axial (the launcher's acceleration cap, 5.5) and 1.5 g lateral,
+  × 1.25 for the dynamic part (ASSUMED);
+- **landing:** 3 g, reacted by the nose skid and the mains in proportion to the CG;
+- **panel pressure:** the largest lower panel, 0.54 × 0.30 m between F2, F3 and the bay walls, at 1.5 × 7.4 kPa,
+  TAEM's peak dynamic pressure with a pressure coefficient of 1 as an upper bound.
+
+Ultimate is 1.5 × limit. The face allowable is 300 MPa, a quasi-isotropic IM7/BMI laminate at 150 °C after impact
+damage (ASSUMED).
+
+| Check | Result (ultimate) | Allowable | Where |
+|---|---|---|---|
+| Launch, face stress (axial + bending) | 43 MPa | 300 MPa | At the base, 3.3 kN m of bending |
+| Landing, face stress (bending) | 58 MPa | 300 MPa | Just aft of F1: the tungsten nose hangs ahead of the nose skid |
+| Panel, face stress under pressure | 16 MPa | 300 MPa | |
+| Panel deflection at limit | 0.37 mm | a fraction of a mm, for the tiles | |
+| Panel compression buckling | 725 MPa | | |
+| Face wrinkling | 855 MPa | | |
+
+Every number has a margin of five or more. **The structure is minimum gauge**: the faces are as thin as anyone would
+lay up and handle (4 plies), and the core as thick as the inner mould line allows. Nothing here is strength-critical.
+What would size a real airframe of this size is stiffness, handling damage, the tiles' need for a flat and stiff
+substrate, and local details: fittings, cutouts, door edges. Ahead of F1 the tungsten fills the section and carries
+its own load, so the check starts at F1. F1 takes the nose mass's inertia: 20 kg × 5.6 g at launch, 1.1 kN.
+
+**Mass.** The parts are weighed from their CAD volumes with a smeared density for each construction (ASSUMED,
+`MAT`). Then a 20 % non-optimum factor covers joints, doublers, inserts and fasteners, a list of fittings not yet in
+CAD is added, and a 25 % growth allowance goes on top (AIAA S-120A suggests 20–35 % at this maturity).
+
+| Structure | kg |
+|---|---|
+| Skin, upper and lower (the CAD's 30.3 l of sandwich) | 9.08 |
+| Base bulkhead | 0.96 |
+| Frames F1–F4 | 0.97 |
+| Gear-bay walls (6) | 0.89 |
+| Non-optimum, 20 % | 2.38 |
+| Launch-adapter ring (Ti, 8 bolts) | 2.00 |
+| Surface hinge fittings and fin attachments (Ti, 10) | 1.70 |
+| Hoist and handling points | 0.40 |
+| Equipment brackets and shelves (8 % of 75 kg of units) | 6.00 |
+| Access-panel edge members and fasteners | 1.50 |
+| **Total** | **25.9** |
+| **With 25 % growth** | **32.3** (budget 48.0) |
+
+| Thermal protection | kg |
+|---|---|
+| Tiles, 1.45 m² at 7 kg/m² | 10.1 |
+| Blankets, 1.78 m² at 2 kg/m² | 3.6 |
+| Leading-edge segments, 0.40 m² of 3 mm C/SiC | 2.4 |
+| Leading-edge fittings and insulation, 5.8 m of edge at 0.25 kg/m | 1.5 |
+| Nose assembly | 0.8 |
+| **Total** | **18.3** (budget 30.5) |
+
+**Why these are so far under budget.** Neither budget line was ever sized for this vehicle:
+
+- The 48 kg of structure is the HL-20 demonstrator's 46 kg, carried over in 23.4.
+- The 30.5 kg of thermal protection was an area estimate. The lower surface is 1.69 m², not 2.0, and the C/SiC at
+  1.8 kg/m of edge was twice what 3 mm segments weigh.
+
+Together with the gear (7.65 kg against 8.5), the detailed parts come in about **29 kg under** the budget. Most of
+that mass is spread along the body near the CG, so taking it out barely moves the CG. It can become payload,
+propellant margin or a slower, cooler entry. That trade belongs to step 5, when the CAD's mass properties go back into
+the vehicle model.
+
+Two caveats before spending any of it:
+
+- The tile mass is still 7 kg/m² over the whole lower surface. The thermal sizing (step 3c) will thin the tiles
+  where the heating is low and may thicken them near the nose.
+- The C/SiC thickness (3 mm) is ASSUMED.
+
+**How it is built.** The process follows the material:
+
+| Part | Material | Process |
+|---|---|---|
+| Skin panels | IM7 carbon fibre, BMI resin (service to about 200 °C); 5052 aluminium honeycomb, 50 kg/m³ | Hand lay-up of prepreg on CFRP tools moulded from a machined master of the inner mould line; face sheets co-cured to the core with film adhesive in an autoclave (about 190 °C, 6 bar), then post-cured free-standing (about 230 °C); potted inserts for every fastener; ultrasonic C-scan of every panel |
+| Frames | IM7/BMI | Prepreg laid on machined aluminium mandrels (an I section is two C sections back to back plus cap strips), cured, trimmed and drilled on a 5-axis router |
+| Bulkheads, bay walls | IM7/BMI sandwich; flat laminate | Bulkheads like the skin; walls cut from flat laminate by waterjet, bonded to the skin and frames with paste adhesive and titanium angle clips |
+| Fittings (trunnions, hinges, adapter ring) | Ti-6Al-4V | 5-axis machined from plate; or laser powder-bed fusion, hot isostatic pressing and machining of the bores and faces |
+| Nose mass | Tungsten heavy alloy (W-Ni-Fe, 95–97 % W, about 18.5 kg/l) | Pressed and liquid-phase sintered, then machined to the inner mould line. "Casting" in 27.8 is loose: tungsten melts at 3422 °C and is not cast. The heavy alloy is less dense than the pure metal 27.8 assumed (19.3 kg/l), so 20.1 kg needs 1.09 l, about 5 mm more nose. |
+| Tiles | Silica-fibre tile, LI-900 class (144 kg/m³), black borosilicate coating | Each tile machined on a 5-axis mill from a block to its own piece of the outer mould line (about 65 tiles at 150 mm, each its own part number); coating sprayed and fired at about 1200 °C; waterproofed; bonded with RTV silicone onto a Nomex felt strain-isolation pad, which lets the skin stretch and bend under the rigid tile; gap fillers between tiles |
+| Blankets | Quilted silica-fabric insulation | Cut to pattern, bonded with RTV |
+| Leading edges, nose | C/SiC; ZrB₂-SiC tip | Carbon-fibre preform shaped on a tool, then either chemical vapour infiltration of SiC, or liquid silicon infiltration (CFRP cured, pyrolysed to carbon/carbon, machined at that stage, infiltrated with molten silicon); oxidation-protection coating; attached with C/SiC bolts through slotted holes so the part can grow relative to the colder structure. The tip is hot-pressed and diamond-ground. |
+
+The assembly sequence is in the figure above:
+
+1. The frames, bulkheads and bay walls go on a master jig, located on index pins.
+2. The lower skin is bonded and fastened to them with flush titanium fasteners, which the tiles later cover.
+3. The equipment and the gear go in from above.
+4. The upper panels close the body on nutplates. The tiles, the blankets and the leading edges go on last.
+
+A laser tracker checks the outer mould line at each stage. The tiles are fitted to the surface as built, not as
+drawn.
+
+**What the structure asks of the rest.**
+
+- **Venting.** The body is closed. In the fairing it sees the pressure fall from 1 bar to near vacuum in a couple of
+  minutes, then rise again during entry. It needs filtered vents sized for that rate, or the skin panels see the
+  difference.
+- **Stiffness of the lower skin.** A tile cannot follow the skin's strain: that is why the Shuttle's sat on a felt
+  pad. The pad takes the skin's stretching, not large curvature. The 0.37 mm panel deflection is small, but the tile design has to
+  confirm it.
+- **Thermal sizing.** The 40 mm tile and 20 mm blanket thicknesses are still the 27.6 assumption. Step 3c sizes them
+  from the entry's heating history, zone by zone.
+
+```
+PYTHONPATH=.cadlib python3 lv/wr_struct.py   # parts, masses, loads, frame and fold checks, cad/wr_structure.step, docs/wr_struct_*.png
+gunzip -k cad/wr_structure.step.gz           # the committed copy (17 MB uncompressed: the lofted skin); opens in FreeCAD
+```
+
+### 27.14 What comes next
 
 | Step | What | What it gives the simulation |
 |---|---|---|
 | 1 (done) | Outer mould line as a solid, checked against the aerodynamics | The volume correction, the fold and the redesign, the elevon span problem |
 | 2 (done, 27.6–27.10) | Inner mould line and internal arrangement: thermal protection thickness inward, tanks, avionics, battery, gear bays; interference checks; the gear changed to skids; the layout closed; the vehicle model rebuilt from it | It did not fit as specified: skids, direct insertion to 300 km, a deorbit-only tank, a 7.4 l payload, 20 kg of tungsten, CG 66 %; mass properties from real positions (27.9) |
-| 3 (gear done, 27.12) | The skid gear as parts (27.12); structure and thermal protection sized on the entry's heat and loads: leading-edge parts at 40 mm radius, tiles and blankets, expansion gaps, hot or cold structure | The mass of the structure; where the IML loses depth |
+| 3 (gear and structure done, 27.12–27.13; thermal sizing next) | The skid gear as parts (27.12); the structure as parts, its loads and its construction (27.13); thermal protection sized on the entry's heat and loads: leading-edge parts at 40 mm radius, tiles and blankets, expansion gaps, hot or cold structure | The mass of the structure; where the IML loses depth |
 | 4 | Mechanisms: hinges, coves and gap seals, actuators sized on the logged hinge moments and rates, gear retraction and doors | Actuator bandwidth and rate limits, surface areas that changed |
 | 5 | Close the loop: CAD mass properties into `lv/wr_vehicle.py` (begun in 27.9 from the layout), campaigns flown again | What the mechanical design costs the control system |
 

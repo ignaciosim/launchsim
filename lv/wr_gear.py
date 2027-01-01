@@ -250,7 +250,7 @@ class Leg:
 def legs():
 	xm, ym, _ = V.GEAR["main"]
 	xn, _, _ = V.GEAR["nose"]
-	mains = [Leg("main skid (%s)" % side, (xm, sg * ym, V.GEAR["main"][2]), (2.37, sg * 0.19), 1.975, hinge_side=sg)
+	mains = [Leg("main skid (%s)" % side, (xm, sg * ym, V.GEAR["main"][2]), (2.37, sg * 0.19), 1.975, hinge_side=sg, door_w=0.08)
 	         for side, sg in (("right", 1), ("left", -1))]
 	nose = Leg("nose skid", V.GEAR["nose"], (1.32, 0.0), 0.870, shoe=(0.20, 0.050, 0.008, 0.003, 0.028),
 	           strut=(0.040, 0.0025, 0.028, 0.0025), shrink=0.18, lock_at=0.12, door_w=0.06, hinge_side=-1)
