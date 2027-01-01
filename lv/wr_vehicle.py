@@ -700,7 +700,7 @@ LAYOUT_4 = {
 	"orbital engine (": [(2.67, 0.0, -0.513, 1.0)],
 	"elevon and body-flap": [(2.66, 0.13, -0.519, 0.4615), (2.68, 0.28, -0.478, 0.2692), (2.68, -0.28, -0.478, 0.2692)],
 	"rudder actuators": [(2.62, 0.25, -0.456, 0.5), (2.62, -0.25, -0.456, 0.5)],
-	"nose gear": [(1.2, 0.0, -0.256, 1.0)],
+	"nose gear": [(1.10, 0.0, -0.245, 1.0)],         # the bay from 0.90 to 1.30 m (the skid folds forward; 27.6)
 	"main gear": [(2.23, 0.19, -0.399, 0.5), (2.23, -0.19, -0.399, 0.5)],
 }
 LAYOUT_4_MASS = {"nose gear": ("nose skid (strut, shoe, fold actuator, uplock)", 2.5),   # the wheeled legs' masses kept (ASSUMED)
@@ -710,7 +710,7 @@ TANK_4 = (1.753, 0.0, -0.313)                  # the deorbit propellant tank's c
 TANK_4_HALF = 0.10                             # the two halves' centres, either side of the bulkhead [m]
 HYDRAZINE_4 = [(2.6, 0.12, -0.383, 0.5), (2.6, -0.12, -0.383, 0.5)]
 PAYLOAD_4 = (14.7, (2.163, -0.03, -0.39))      # the 7.4 l canister at 2 kg/l (ASSUMED: product and container)
-BALLAST_4 = (0.766, 0.0, -0.232)               # the tungsten casting's centroid (fills the nose from 0.49 to 0.864 m: 1.06 l, 20.4 kg)
+BALLAST_4 = (0.766, 0.0, -0.232)               # the tungsten casting's centroid (fills the nose from 0.49 to ~0.86 m: about 1.05 l, 20 kg)
 H_ORBIT = 300e3                                # the orbit [m]: the launcher inserts the vehicle directly (27.6)
 DV_DEORBIT, ISP_OMS = 138.0, 320.0             # the deorbit burn with 20 % reserve [m/s], the engine's Isp [s]
 
@@ -824,14 +824,17 @@ def mass_properties(without=()):
 # ------------------------------------------------------------------------- landing gear, reaction jets
 # Three skids (chapter 27.6: a wheel well needs 20 cm of depth the body does not have where the gear must go; a skid
 # folds flat). The mains at x 2.40 m, shoes at |y| 0.30 m, contact low enough for the base to clear the runway to 14.7 deg
-# of pitch; the nose skid at x 1.00 m, long enough to rest the vehicle 5 deg nose-down. The shoes slide: friction
+# of pitch; the nose skid at x 1.30 m, long enough (0.48 m) to rest the vehicle 4 deg nose-UP. That is the derotation
+# fix of chapter 27.6: once the mains touch, no control surface can hold the nose (they act almost on the main skids'
+# line), so it falls, and it falls faster the further it must rotate. 9 deg at touchdown to +4 deg on the ground: the
+# nose meets the runway at ~0.8 m/s, against ~2.0 m/s with the first design (5 deg nose-down). The shoes slide: friction
 # SKID_MU (a steel or composite shoe on a dry lakebed or graded strip; ASSUMED) against the contact point's velocity.
 # (The step 19-26 wheels: nose x 0.85 m, mains x 2.10 m at |y| 0.30 m, tyres and brakes.)
 SKID_MU = 0.30
 _Z_TAIL = float(WR.lo[WR.lo.shape[0] // 2, -1, 2])                             # the lowest point of the base
-_X_MAIN, _X_NOSE = 2.40, 1.00
+_X_MAIN, _X_NOSE = 2.40, 1.30
 _Z_MAIN = _Z_TAIL - (LENGTH - _X_MAIN) * math.tan(math.radians(14.7))             # the base clears the runway to 14.7 deg
-_Z_NOSE = _Z_MAIN + (_X_MAIN - _X_NOSE) * math.tan(math.radians(5.0))             # 5 deg nose-down on the ground
+_Z_NOSE = _Z_MAIN - (_X_MAIN - _X_NOSE) * math.tan(math.radians(4.0))             # 4 deg nose-up on the ground
 GEAR = {"nose": (_X_NOSE, 0.0, _Z_NOSE), "main": (_X_MAIN, 0.30, _Z_MAIN),         # x, y, contact z [m]
         "k_main": 30000.0, "c_main": 1800.0, "k_nose": 22000.0, "c_nose": 1000.0}
 # 12 x 5 N jets in two pods in the base, either side of the body flap (as the HL-20's): up, down and outboard

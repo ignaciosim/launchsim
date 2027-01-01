@@ -419,7 +419,9 @@ so the skid went to all three points. The reasons:
 at touchdown the struts shrink from 0.37 to 0.23 m. They pivot inboard (|y| = 0.19 m, where the floor is deep
 enough), are canted out so the shoes touch at |y| = 0.30 m, and fold forward into their slots, so air load and gravity
 help them down. The nose skid sits at x = 1.00 m on a 0.34 m strut that folds aft. On the ground the vehicle rests
-5° nose-down, so after main touchdown at about 11° of pitch it derotates through about 16°.
+5° nose-down, so after main touchdown at about 11° of pitch it derotates through about 16°. (The first landings
+showed that this rotation is what hurts: the nose skid moved to x = 1.30 m and 4° nose-up, see "The derotation"
+below.)
 
 **What skids do to the control problem.** A tyre grips sideways, but a sliding shoe does not: its friction simply
 opposes the velocity of the contact point. That makes the ground run a different plant:
@@ -579,9 +581,9 @@ that is about 15 kg.
 **The ballast.** Without ballast, layout 4's CG at entry is at **70.2 %**. The vehicle is lighter, and the heavy
 propellant that sat near the middle is gone, so the aft equipment and the fixed structure weigh more in the
 balance. The layout search estimated **17.6 kg of tungsten** to bring it to 66 %; the vehicle model built from the
-layout needs **20.4 kg** (see "The vehicle rebuilt" below for why). No box fits ahead of x = 1.0 m, where the inside
+layout needs **20.1 kg** (see "The vehicle rebuilt" below for why). No box fits ahead of x = 1.0 m, where the inside
 is a lens 2 to 9 cm deep, so the ballast is a casting machined to the inner mould line, filling the nose from its
-start at 0.49 m to 0.864 m (1.06 litres, centroid at x = 0.766 m). Tungsten alloy is the usual choice for a trim mass
+start at 0.49 m to about 0.86 m (1.04 litres, centroid at x ≈ 0.765 m). Tungsten alloy is the usual choice for a trim mass
 where space is short, because it is more than twice as dense as steel.
 
 ![Layout 4](../docs/wr_layout_final.png)
@@ -600,10 +602,10 @@ the gear slots and actuators (dark and grey); and the tungsten casting in the no
 |---|---|---|
 | Orbit | 400 km, the spaceplane circularises itself | 300 km, inserted directly by the launcher |
 | Orbital propellant | 28.5 kg MMH/NTO (458 m/s) | 8.3 kg (138 m/s: the deorbit burn + 20 %) |
-| Landing gear | wheels (nose x 0.85 m, mains x 2.10 m) | skids (nose x 1.00 m, mains x 2.40 m) |
+| Landing gear | wheels (nose x 0.85 m, mains x 2.10 m) | skids (nose x 1.30 m, 4° nose-up on the ground; mains x 2.40 m) |
 | Payload | 30.1 kg, no defined volume | 7.4 l canister, about 15 kg |
-| Nose ballast | none | 20.4 kg of tungsten |
-| Mass at launch / at entry | 210 / 183.5 kg | 192.0 / 183.7 kg |
+| Nose ballast | none | 20.1 kg of tungsten |
+| Mass at launch / at entry | 210 / 183.5 kg | 191.7 / 183.5 kg |
 | CG at entry | 61.5 % | 66 % |
 | Pitch, about the CG | stable hypersonically, slightly unstable subsonically | unstable at every speed: Cmα +0.0015/deg at Mach 15, +0.0023/deg at Mach 0.3 |
 | Entry trim (Mach 15, α 25°) | elevons −9.8°, body flap −15° | elevons +14.1°, body flap 0° |
@@ -619,17 +621,17 @@ the surface. Then:
 
 - **The margin follows the units.** The 10 % mass margin sits at the CG of the items it covers. The layout search
   had left it where the old mass budget put it, about 0.2 m further forward. Moving 13 kg aft by 0.2 m is what
-  raises the tungsten from 17.6 to **20.4 kg** (the longer casting's centroid, x 0.766 m, included). The model's figure is the consistent one: a margin is growth of the
+  raises the tungsten from 17.6 to **20.1 kg** (the longer casting's centroid, x 0.766 m, and the nose skid bay of the derotation fix below included). The model's figure is the consistent one: a margin is growth of the
   items, so it grows where they are.
 - **The payload** is the 7.4 l canister at 14.7 kg (ASSUMED 2 kg/l).
 - **The tungsten** is solved for a CG at 66 % at entry, at the casting's centroid (x 0.766, z −0.232 m).
-- **The deorbit propellant** follows from the entry mass with the rocket equation: 8.26 kg. In the JSBSim model it is
+- **The deorbit propellant** follows from the entry mass with the rocket equation: 8.25 kg. In the JSBSim model it is
   two tanks either side of the common bulkhead at x 1.65 and 1.85 m. The entry starts with the 2 kg the 105 m/s burn
   leaves.
 
 | | Step 18–26 vehicle | Layout-4 vehicle |
 |---|---|---|
-| Mass at entry | 181.5 kg (+2 kg propellant) | 183.7 kg (+2 kg propellant) |
+| Mass at entry | 181.5 kg (+2 kg propellant) | 183.5 kg (+2 kg propellant) |
 | CG at entry | x 1.753 m (61.5 %) | x 1.881 m (66.0 %), z −0.375 m |
 | Inertia about the CG, Ixx / Iyy / Izz / Ixz | 6.9 / 81.0 / 83.2 / −8.5 kg m² | 7.4 / 97.0 / 100.0 / −10.8 kg m² |
 | Subsonic pitch (about the CG, 70 m/s, sea level) | slightly unstable | divergent, doubling in 0.20 s (0.13 s at 160 m/s, 8 km) |
@@ -655,23 +657,98 @@ with the gear down:
 | 10 m/s, body yawed 10° off its velocity | 0.30 g; the heading turns back toward the velocity, 10° → 8.6°: the main skids' friction aft of the CG wins over the nose skid's |
 | 50 m/s, aligned | stops in 380 m (pure friction would take 425 m; the 5° nose-down attitude adds negative lift, so more normal force, plus drag) |
 
-While sliding, the nose skid carries 47 % of the weight, against 37 % at rest. The friction acts 0.39 m below the
+While sliding, the nose skid (at x 1.00 m in this first design) carries 47 % of the weight, against 37 % at rest. The friction acts 0.39 m below the
 CG and pitches the vehicle nose-down, the load transfer a braking car shows.
 
 **The first landing, and the first problem.** The landing flight software of chapter 24 flew the rebuilt vehicle
 unchanged, from 3000 m on the outer glideslope. The approach, flare and touchdown were good: 484 m past the
 threshold at 0.71 m/s sink, stopped at 978 m. The pitch law inverts the on-board aerodynamic model, which now holds
 the unstable airframe, so it needed no retuning in the air. The derotation failed. The instant the main skids
-touched, the nose fell: pitch rate −71°/s, elevons saturated at full nose-up (−30°) within 0.05 s, and the nose skid
-hit at 4.8 g about 0.3 s later. Three effects add up:
+touched, the nose fell. Pitch rate reached −82°/s, the elevons saturated at full nose-up (−30°) within 0.05 s, and
+the nose skid hit at 4.9 g about 0.3 s later.
 
-- the main skids are 0.52 m aft of the CG, against 0.35 m for the wheels, so their normal force pitches the nose
-  down harder;
-- their sliding friction acts below the CG and adds to it;
-- the airframe is unstable: as the nose drops, α drops, and the aerodynamic moment pitches it further down.
+**The derotation: why no control law can hold the nose.** The first guesses were friction and the struts. The experiments ruled both
+out:
 
-A wheel rolls and lets the nose come down under control. A skid grabs. Fixing this derotation comes first in the
-re-tuning, along with:
+| Change (first skid design otherwise) | Peak nose-down pitch rate |
+|---|---|
+| none | −82°/s |
+| skid friction 0.02, as a rolling wheel, instead of 0.30 | −71°/s |
+| main struts much softer (damping 600 instead of 1800 N s/m, spring 20 instead of 30 kN/m) | −71°/s |
+| main skids forward to x 2.10 m, where the wheels were | −67°/s |
+| elevons held at their touchdown value instead of driven by the pitch law | −83°/s |
+| touchdown sink target 0.2 instead of 0.5 m/s | −81°/s |
+
+An open-loop drop test, logging the gear's and the air's pitching moments separately, showed what happens:
+
+1. **The impulse.** The main skids meet the runway at 0.7 m/s. Their dampers push up with about 3000 N, 0.52 m aft
+   of the CG. That is a nose-down moment of about 1700 N m, and in 0.01 s the nose is already pitching down at
+   16°/s.
+2. **The pivot is unstable.** Once on its main skids, the vehicle rotates about them, not about its CG. About that
+   pivot, the weight pitches the nose down (W × 0.52 m) and the lift, acting ahead of it, holds it up. As the nose
+   drops, α and lift drop, so the nose drops faster. This is an inverted pendulum with its own spring pointing the
+   wrong way: it loses about 90 N m of nose-up moment per degree of nose-down.
+3. **The controls act on the pivot line.** About the CG, full up-elevon gives 590 N m nose-up. But an elevon makes
+   its moment by changing lift at the trailing edge, and the main skids are almost under the trailing edge too. Up
+   elevon removes about half the vehicle's lift, and that weight lands on the main skids and pitches the nose down.
+   About the skid contact, full up-elevon nets about **80 N m**, roughly 2 N m per degree against the pivot's
+   90 N m per degree. The body flap nets about 27 N m. The reaction jets give 2 N m.
+
+So the derotation is not controllable with this geometry, and the pitch law saturating its elevons makes no
+difference. It is a question of gear design, the **nose slap-down** of vehicles that land on aft skids; the X-15
+lived with it. One more finding: the step 20–26 vehicle on wheels also slapped its nose down, at −55°/s (the grey
+curve below). Chapter 24 reported a good landing, and it was, but the derotation there was never really controlled
+either. It only looked gentle because the wheeled vehicle rested nearly level on the ground, so its nose had less far
+to fall.
+
+**What can be changed is how far the nose falls.** The nose's speed when it meets the runway grows with the angle
+it rotates through, from about 9° at touchdown to the ground attitude. Rotation is the one thing the gear geometry
+sets:
+
+| Ground attitude (nose skid strut) | Pitch rate when the nose hits | Nose skid meets the runway at | Peak load factor |
+|---|---|---|---|
+| 5° nose-down, nose skid x 1.00 m (0.34 m) | −73°/s | ≈ 1.8 m/s | 4.9 g |
+| level, nose skid x 1.00 m (0.46 m) | −55°/s | ≈ 1.3 m/s | 3.7 g |
+| 2° nose-up, nose skid x 1.00 m (0.51 m) | −42°/s | ≈ 1.0 m/s | 3.3 g |
+| 4° nose-up, nose skid x 1.00 m (0.56 m) | −41°/s | ≈ 1.0 m/s | 3.0 g |
+| **4° nose-up, nose skid x 1.30 m (0.48 m)** | **−42°/s** | **≈ 0.8 m/s** | **2.3 g** |
+
+The nose skid moves to **x 1.30 m** and holds the vehicle **4° nose-up** on the ground. Moving the skid aft shortens
+its strut and its lever from the main skids, so the nose arrives more slowly. The costs:
+
+- **Stowage.** The skid folds forward into a bay from x 0.90 to 1.30 m, between the tungsten casting and the first
+  flight computer; the check against the inner mould line leaves 4 mm. The 0.48 m strut must shorten by about 8 cm
+  as it folds, with a shrink link of the kind retractable gears use when the well is short (ASSUMED, not designed).
+- **More weight on the nose skid.** At rest it now carries 47 %, against 37 %, and its sliding friction, ahead of
+  the CG, is the destabilising one. It shows in a crosswind (below).
+- **The slide is a little longer.** At 4° nose-up the vehicle keeps some lift while sliding, so the skids press
+  less: 1024 m to the stop instead of 978 m.
+
+What the nose skid must absorb is modest: about 0.8 m/s of sink on an effective mass of about 90 kg, some 30 J.
+A shock absorber with a few centimetres of stroke handles it. Aircraft gear is designed for 3 m/s.
+
+![Derotation](../docs/wr_derotation.png)
+
+*Pitch attitude and pitch rate after the main gear touches: the first skid design (blue), the step 20–26 vehicle
+on wheels (grey) and the final skid design (orange). In all three the nose falls freely within 0.05 s of
+touchdown; the ground attitude decides where the fall ends.*
+
+**The flight software.** It needs no change for the derotation: it cannot help, and it does not harm. Its derotation
+mode still commands −4°/s and saturates the elevons for the 0.15 s the fall lasts. That is now documented in
+`lv/wr_vehicle.py` with the gear. The landing with the final gear, with the approach unchanged:
+
+| Case | Touchdown | Stop | Largest distance off the centreline |
+|---|---|---|---|
+| Calm | 484 m, 0.71 m/s sink | 1024 m | 0.29 m |
+| 5 m/s crosswind | 482 m, 0.69 m/s | 1026 m | **8.8 m** |
+| 5 m/s headwind, 5 m/s crosswind from the left | 480 m, 0.73 m/s | 976 m | **7.8 m** |
+
+**The next ground problem: the crosswind.** A tyre resists sideways motion; a sliding shoe does not. Its friction
+only opposes the contact point's velocity, whatever its direction. In a crosswind the vehicle drifts downwind as it
+slides, and with the nose skid carrying almost half the weight its friction does not straighten it. An 8.8 m drift
+is acceptable on a lakebed and on the wide runways entry vehicles use, but not something to leave unaddressed. The
+rollout law, written for steerable wheels and brakes, has to become a skid law: the rudders while the air is fast
+enough, then nothing. That comes with the re-tuning, along with:
 
 - a new body-flap schedule for the entry: at 66 % the Mach 15 trim needs the flap at 0°, where the software holds
   −20°, and α 35° at Mach 25 does not trim at 0°;

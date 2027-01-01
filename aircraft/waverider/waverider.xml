@@ -14,16 +14,16 @@
     <location name="AERORP" unit="M"> <x>1.7670</x> <y>0</y> <z>-0.4292</z> </location>
   </metrics>
   <mass_balance>
-    <ixx unit="KG*M2"> 7.410 </ixx>
-    <iyy unit="KG*M2"> 96.966 </iyy>
-    <izz unit="KG*M2"> 99.952 </izz>
-    <ixz unit="KG*M2"> 10.830 </ixz>
-    <emptywt unit="KG"> 183.728 </emptywt>
-    <location name="CG" unit="M"> <x>1.8810</x> <y>0</y> <z>-0.3748</z> </location>
+    <ixx unit="KG*M2"> 7.412 </ixx>
+    <iyy unit="KG*M2"> 97.021 </iyy>
+    <izz unit="KG*M2"> 100.006 </izz>
+    <ixz unit="KG*M2"> 10.841 </ixz>
+    <emptywt unit="KG"> 183.482 </emptywt>
+    <location name="CG" unit="M"> <x>1.8810</x> <y>0</y> <z>-0.3749</z> </location>
   </mass_balance>
   <ground_reactions>
     <contact type="BOGEY" name="NOSE">
-      <location unit="M"> <x>1.0000</x> <y>0.0000</y> <z>-0.6830</z> </location>
+      <location unit="M"> <x>1.3000</x> <y>0.0000</y> <z>-0.8824</z> </location>
       <static_friction> 0.30 </static_friction> <dynamic_friction> 0.30 </dynamic_friction> <rolling_friction> 0.30 </rolling_friction>
       <spring_coeff unit="N/M"> 22000 </spring_coeff> <damping_coeff unit="N/M/SEC"> 1000 </damping_coeff>
       <max_steer unit="DEG"> 0 </max_steer> <brake_group> NONE </brake_group> <retractable>1</retractable>
@@ -151,11 +151,11 @@
     </engine>
     <tank type="FUEL">
       <location unit="M"> <x>1.6530</x> <y>0</y> <z>-0.3130</z> </location>
-      <capacity unit="KG"> 4.13 </capacity> <contents unit="KG"> 4.13 </contents>
+      <capacity unit="KG"> 4.12 </capacity> <contents unit="KG"> 4.12 </contents>
     </tank>
     <tank type="OXIDIZER">
       <location unit="M"> <x>1.8530</x> <y>0</y> <z>-0.3130</z> </location>
-      <capacity unit="KG"> 4.13 </capacity> <contents unit="KG"> 4.13 </contents>
+      <capacity unit="KG"> 4.12 </capacity> <contents unit="KG"> 4.12 </contents>
     </tank>
   </propulsion>
   <flight_control name="waverider">
