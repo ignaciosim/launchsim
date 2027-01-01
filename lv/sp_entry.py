@@ -58,10 +58,10 @@ def azimuth(la1, lo1, la2, lo2):
 	return math.atan2(math.sin(dl) * math.cos(la2), math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(dl))
 
 
-def ei_from_deorbit(dv):
-	"""inertial speed [m/s] and flight-path angle [deg] at 120 km after a retro burn dv [m/s] from the 400 km circular
-	orbit (the burn's point is the apogee of the new orbit)"""
-	ro, re = RE_S + H_ORB, RE_S + H_EI
+def ei_from_deorbit(dv, h_orb=H_ORB):
+	"""inertial speed [m/s] and flight-path angle [deg] at 120 km after a retro burn dv [m/s] from the circular orbit at
+	h_orb [m] (400 km for the HL-20; the burn's point is the apogee of the new orbit)"""
+	ro, re = RE_S + h_orb, RE_S + H_EI
 	va = math.sqrt(MU / ro) - dv
 	ve = math.sqrt(va * va + 2.0 * MU * (1.0 / re - 1.0 / ro))
 	return ve, -math.degrees(math.acos(min(ro * va / (re * ve), 1.0)))

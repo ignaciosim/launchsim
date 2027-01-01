@@ -107,7 +107,7 @@ class LandingSoftware:
 	def load_vehicle(self, V, T=None, prop_left=2.0):
 		p = self.p
 		M, cg, In = V.mass_properties(("orbital-engine propellant",))
-		M += prop_left                                # the tanks sit at the CG: the CG and the inertia barely change
+		M += prop_left                                # a reserve of a few kg near the CG: the CG moves under 2 mm
 		p.mass, p.ixx, p.iyy, p.izz, p.ixz = M, In[0, 0], In[1, 1], In[2, 2], In[0, 2]
 		p.sref, p.bref, p.cref = V.S_REF, V.B_REF, V.C_REF
 		# body axes (x forward, z down) from the structural frame (x aft, z up)

@@ -653,9 +653,17 @@ def thickness(x):
 	return WR.up[j, 0, 2] - float(np.interp(x, WR.lo[j, :, 0], WR.lo[j, :, 2]))
 
 
-X_CG_TARGET = 0.615 * LENGTH                 # the chosen centre of gravity (README 23.4: the trade; 58.5 % before the fold-free shape of step 23)
-X_BALLAST = 0.40                             # tungsten in the nose, where the body is 6 cm thick
-MASS_TOTAL = 210.0                           # the launcher's payload + kick stage, as the HL-20 demonstrator
+# Two designs. "budget" is the step 18-23 vehicle: masses from fractions, the payload and ballast solved to put the CG at
+# 61.5 % with the total at the launcher's 210 kg, positions where they balance (chapter 23.4). "layout4" (the default
+# since chapter 27.6) is the vehicle as packed: every unit where layout 4 placed it (lv/wr_layout.py), the launcher
+# inserting it directly into a 300 km orbit, only the deorbit propellant on board, a 7.4 l payload canister, and the
+# tungsten casting in the nose sized for a CG at 66 % at entry.
+DESIGN = "layout4"
+X_CG_BUDGET = 0.615 * LENGTH                 # the budget design's CG (README 23.4: the trade; 58.5 % before the fold-free shape)
+X_BALLAST = 0.40                             # the budget design's ballast station
+MASS_TOTAL = 210.0                           # the budget design's total: the launcher's payload + kick stage, as the HL-20's
+X_CG_LAYOUT = 0.66 * LENGTH                  # layout 4: the CG at entry (27.6: aft, pitch stabilised actively)
+X_CG_TARGET = X_CG_LAYOUT if DESIGN == "layout4" else X_CG_BUDGET
 
 # [name, kg, x [m] or a distribution, group]. Distributed items: "shell" (all surfaces by area), "lower", "upper",
 # "le" (the leading edges by length). ASSUMED: area- and fraction-based estimates, see README 23.4
@@ -676,9 +684,35 @@ MASS_ITEMS = [
 	("orbital engine (150 N)", 3.0, 2.78, "propulsion"),
 	("orbital-engine tanks and pressurant, dry", 5.0, 1.70, "propulsion"),
 ]
-RCS_PROP, OMS_PROP = 4.0, 28.5                 # propellant [kg]
-X_PROP = round(X_CG_TARGET, 2)                 # the tanks at the CG (the CG does not move as it burns)
-X_PAYLOAD = 1.45                               # the payload bay: the deepest volume ahead of the tanks
+RCS_PROP, OMS_PROP_BUDGET = 4.0, 28.5          # propellant [kg]; the budget design's orbital propellant (458 m/s)
+X_PROP = round(X_CG_BUDGET, 2)                 # the budget design's tanks at its CG (the CG does not move as it burns)
+X_PAYLOAD = 1.45                               # the budget design's payload bay
+
+# layout 4 (27.6): positions in the structural frame [m] with each group's share (by unit volume), from
+# results/waverider/layout4p.json (lv/wr_layout.py layout_4(payload_first=True)), keyed by the start of the line's name
+LAYOUT_4 = {
+	"avionics": [(1.44, 0.0, -0.318, 0.1606), (1.84, -0.12, -0.347, 0.1606), (2.44, 0.0, -0.473, 0.2082), (1.84, 0.12, -0.348, 0.1446),
+	             (2.06, 0.0, -0.26, 0.1205), (2.46, 0.2, -0.427, 0.1028), (2.46, -0.2, -0.427, 0.1028)],
+	"battery": [(2.44, 0.1, -0.429, 0.5), (2.44, -0.1, -0.429, 0.5)],
+	"power distribution": [(2.18, 0.1, -0.406, 1.0)],
+	"orbital-engine tanks": [(1.753, 0.0, -0.313, 0.9011), (2.0, 0.11, -0.344, 0.0989)],   # the tank and the helium bottle
+	"reaction control": [(2.6, 0.12, -0.383, 0.5), (2.6, -0.12, -0.383, 0.5)],
+	"orbital engine (": [(2.67, 0.0, -0.513, 1.0)],
+	"elevon and body-flap": [(2.66, 0.13, -0.519, 0.4615), (2.68, 0.28, -0.478, 0.2692), (2.68, -0.28, -0.478, 0.2692)],
+	"rudder actuators": [(2.62, 0.25, -0.456, 0.5), (2.62, -0.25, -0.456, 0.5)],
+	"nose gear": [(1.2, 0.0, -0.256, 1.0)],
+	"main gear": [(2.23, 0.19, -0.399, 0.5), (2.23, -0.19, -0.399, 0.5)],
+}
+LAYOUT_4_MASS = {"nose gear": ("nose skid (strut, shoe, fold actuator, uplock)", 2.5),   # the wheeled legs' masses kept (ASSUMED)
+                 "main gear": ("main skids (two: struts, shoes, fold actuators, uplocks)", 6.0),
+                 "orbital-engine tanks": ("orbital-engine tank (8.3 l, common bulkhead) and pressurant, dry", 2.5)}
+TANK_4 = (1.753, 0.0, -0.313)                  # the deorbit propellant tank's centre; MMH ahead of the bulkhead, NTO behind
+TANK_4_HALF = 0.10                             # the two halves' centres, either side of the bulkhead [m]
+HYDRAZINE_4 = [(2.6, 0.12, -0.383, 0.5), (2.6, -0.12, -0.383, 0.5)]
+PAYLOAD_4 = (14.7, (2.163, -0.03, -0.39))      # the 7.4 l canister at 2 kg/l (ASSUMED: product and container)
+BALLAST_4 = (0.766, 0.0, -0.232)               # the tungsten casting's centroid (fills the nose from 0.49 to 0.864 m: 1.06 l, 20.4 kg)
+H_ORBIT = 300e3                                # the orbit [m]: the launcher inserts the vehicle directly (27.6)
+DV_DEORBIT, ISP_OMS = 138.0, 320.0             # the deorbit burn with 20 % reserve [m/s], the engine's Isp [s]
 
 
 def _dist_points(kind):
@@ -689,9 +723,18 @@ def _dist_points(kind):
 	return WR.cen[sel], WR.area[sel] / WR.area[sel].sum()
 
 
-def mass_budget():
-	"""the items with their masses and positions, the margin, the ballast and payload that put the CG at
-	X_CG_TARGET with the total at MASS_TOTAL. Returns list of (name, kg, points (n,3), weights, group)"""
+def _pts(lst):
+	a = np.array(lst, float)
+	return a[:, :3], a[:, 3] / a[:, 3].sum()
+
+
+def mass_budget(design=None):
+	"""the items with their masses and positions (list of (name, kg, points (n,3), weights, group)).
+	design "budget": the ballast and payload that put the CG at X_CG_BUDGET with the total at MASS_TOTAL;
+	"layout4" (DESIGN): the units where layout 4 put them, the deorbit propellant for the entry mass, the payload canister,
+	and the tungsten that puts the CG at X_CG_LAYOUT at entry (no orbital propellant left)"""
+	if (design or DESIGN) == "layout4":
+		return _mass_layout4()
 	out = []
 	for name, m, where, grp in MASS_ITEMS:
 		if isinstance(where, str):
@@ -703,26 +746,61 @@ def mass_budget():
 	cg = sum(m * (w @ P) for _, m, P, w, _ in out) / dry
 	out.append(("margin (10 % of the above)", 0.1 * dry, cg[None, :], np.array([1.0]), "margin"))
 	out.append(("RCS propellant", RCS_PROP, np.array([[X_PROP, 0, mid_z(X_PROP)]]), np.array([1.0]), "propellant"))
-	out.append(("orbital-engine propellant", OMS_PROP, np.array([[X_PROP, 0, mid_z(X_PROP)]]), np.array([1.0]), "propellant"))
+	out.append(("orbital-engine propellant", OMS_PROP_BUDGET, np.array([[X_PROP, 0, mid_z(X_PROP)]]), np.array([1.0]), "propellant"))
 	m0 = sum(m for _, m, *_ in out)
 	mx = sum(m * (w @ P)[0] for _, m, P, w, _ in out)
 	# payload p at X_PAYLOAD and ballast b at X_BALLAST: p + b = MASS_TOTAL - m0, moments to the target
 	A = np.array([[1.0, 1.0], [X_PAYLOAD, X_BALLAST]])
-	p, b = np.linalg.solve(A, [MASS_TOTAL - m0, MASS_TOTAL * X_CG_TARGET - mx])
+	p, b = np.linalg.solve(A, [MASS_TOTAL - m0, MASS_TOTAL * X_CG_BUDGET - mx])
 	xp = X_PAYLOAD
 	if b < 0.0:                                  # the CG wants to be further aft than the items put it: no ballast, and
 		b, p = 0.0, MASS_TOTAL - m0              # the payload moves aft to where it balances (the fold-free shape, step 23)
-		xp = (MASS_TOTAL * X_CG_TARGET - mx) / p
+		xp = (MASS_TOTAL * X_CG_BUDGET - mx) / p
 	out.append(("nose ballast (tungsten)", b, np.array([[X_BALLAST, 0, mid_z(X_BALLAST)]]), np.array([1.0]), "ballast"))
 	out.append(("payload", p, np.array([[xp, 0, mid_z(xp)]]), np.array([1.0]), "payload"))
 	return out
+
+
+def _mass_layout4():
+	out = []
+	for name, m, where, grp in MASS_ITEMS:
+		key = next((k for k in LAYOUT_4 if name.startswith(k)), None)
+		if key is not None:
+			name, m = LAYOUT_4_MASS.get(key, (name, m))
+			P, w = _pts(LAYOUT_4[key])
+		elif isinstance(where, str):
+			P, w = _dist_points(where)
+		else:
+			P, w = np.array([[where, 0.0, mid_z(where)]]), np.array([1.0])
+		out.append((name, m, P, w, grp))
+	dry = sum(m for _, m, *_ in out)
+	cg = sum(m * (w @ P) for _, m, P, w, _ in out) / dry
+	out.append(("margin (10 % of the above)", 0.1 * dry, cg[None, :], np.array([1.0]), "margin"))
+	out.append(("RCS propellant", RCS_PROP, *_pts(HYDRAZINE_4), "propellant"))
+	pm, pp = PAYLOAD_4
+	out.append(("payload (7.4 l canister)", pm, np.array([pp]), np.array([1.0]), "payload"))
+	# the tungsten b at BALLAST_4 that puts the CG at X_CG_LAYOUT at entry (the RCS propellant is still on board)
+	m0 = sum(m for _, m, *_ in out)
+	mx = sum(m * (w @ P)[0] for _, m, P, w, _ in out)
+	b = max(0.0, (mx - m0 * X_CG_LAYOUT) / (X_CG_LAYOUT - BALLAST_4[0]))
+	out.append(("nose ballast (tungsten casting)", b, np.array([BALLAST_4]), np.array([1.0]), "ballast"))
+	me = m0 + b
+	mp = me * (math.exp(DV_DEORBIT / (ISP_OMS * 9.80665)) - 1.0)            # the deorbit propellant, burnt before entry
+	out.append(("orbital-engine propellant", mp, np.array([TANK_4]), np.array([1.0]), "propellant"))
+	return out
+
+
+def oms_prop():
+	"""the orbital-engine propellant loaded [kg]"""
+	return next(m for n, m, *_ in mass_budget() if n.startswith("orbital-engine propellant"))
 
 
 def mass_properties(without=()):
 	"""mass, CG (structural) and inertia tensor about the CG [kg m^2] in body axes (X fwd, Y right, Z down); items whose
 	group is in `without` left out (e.g. the propellant)"""
 	pts, ms = [], []
-	for name, m, P, w, grp in mass_budget():
+	mb = mass_budget()
+	for name, m, P, w, grp in mb:
 		if grp in without or name in without or name.split()[0] in without:
 			continue
 		pts.append(P), ms.append(m * w)
@@ -736,18 +814,26 @@ def mass_properties(without=()):
 		for l in range(3):
 			I[k, l] = -(m * rb[:, k] * rb[:, l]).sum()
 	I += np.eye(3) * (m * (rb ** 2).sum(1)).sum()
-	# the larger boxes have their own inertia (payload, battery, avionics, tanks; ASSUMED cubes of 0.25 m)
-	I += np.eye(3) * sum(mm * 0.25 ** 2 / 6 for nm, mm, *_ in mass_budget() if nm.split()[0] in ("payload", "battery", "avionics", "orbital-engine"))
+	# the larger boxes have their own inertia (payload, battery, avionics, tanks; ASSUMED cubes of 0.25 m in the budget
+	# design; in layout 4 the units' own inertia is below 1 % of the total and the points stand for them)
+	if DESIGN != "layout4":
+		I += np.eye(3) * sum(mm * 0.25 ** 2 / 6 for nm, mm, *_ in mb if nm.split()[0] in ("payload", "battery", "avionics", "orbital-engine"))
 	return M, cg, I
 
 
 # ------------------------------------------------------------------------- landing gear, reaction jets
-# Tricycle gear (ASSUMED). The waverider's keel deepens toward the base, so the main legs are long (32 cm) to keep the
-# tail off the runway up to ~15 deg of pitch; the nose leg is long too to set the vehicle level on the ground.
+# Three skids (chapter 27.6: a wheel well needs 20 cm of depth the body does not have where the gear must go; a skid
+# folds flat). The mains at x 2.40 m, shoes at |y| 0.30 m, contact low enough for the base to clear the runway to 14.7 deg
+# of pitch; the nose skid at x 1.00 m, long enough to rest the vehicle 5 deg nose-down. The shoes slide: friction
+# SKID_MU (a steel or composite shoe on a dry lakebed or graded strip; ASSUMED) against the contact point's velocity.
+# (The step 19-26 wheels: nose x 0.85 m, mains x 2.10 m at |y| 0.30 m, tyres and brakes.)
+SKID_MU = 0.30
 _Z_TAIL = float(WR.lo[WR.lo.shape[0] // 2, -1, 2])                             # the lowest point of the base
-_Z_MAIN = _Z_TAIL - (LENGTH - 2.10) * math.tan(math.radians(14.7))                # the base clears the runway to 14.7 deg
-GEAR = {"nose": (0.85, 0.0, _Z_MAIN + 0.015), "main": (2.10, 0.30, _Z_MAIN),      # x, y, contact z [m] (nose 15 mm higher)
-        "k_main": 30000.0, "c_main": 1800.0, "k_nose": 14000.0, "c_nose": 800.0}
+_X_MAIN, _X_NOSE = 2.40, 1.00
+_Z_MAIN = _Z_TAIL - (LENGTH - _X_MAIN) * math.tan(math.radians(14.7))             # the base clears the runway to 14.7 deg
+_Z_NOSE = _Z_MAIN + (_X_MAIN - _X_NOSE) * math.tan(math.radians(5.0))             # 5 deg nose-down on the ground
+GEAR = {"nose": (_X_NOSE, 0.0, _Z_NOSE), "main": (_X_MAIN, 0.30, _Z_MAIN),         # x, y, contact z [m]
+        "k_main": 30000.0, "c_main": 1800.0, "k_nose": 22000.0, "c_nose": 1000.0}
 # 12 x 5 N jets in two pods in the base, either side of the body flap (as the HL-20's): up, down and outboard
 RCS_F = 5.0
 RCS_POD_X, RCS_POD_Y = 2.80, 0.30
@@ -838,7 +924,7 @@ def gnd_table(T):
 	return T["s_gnd"] - T["s_gnd"][:, -1:, :]
 
 
-GEAR_CD = 0.020                               # gear-down drag (per S_REF; ASSUMED, the HL-20 data give ~0.018)
+GEAR_CD = 0.010                               # gear-down drag (per S_REF; ASSUMED: three skids, half the wheels' 0.020; the HL-20 data give ~0.018 with wheels)
 
 
 def hyp_table_coeffs(T, M, alpha, beta, defl, rates=(0, 0, 0), V=1000.0):
@@ -1003,17 +1089,27 @@ def fcs_xml():
 def gear_xml():
 	g = GEAR
 	out = []
-	for name, (x, y, z), k, c, brake, steer in (("NOSE", g["nose"], g["k_nose"], g["c_nose"], "NONE", 10),
-	                                            ("LEFT_MAIN", (g["main"][0], -g["main"][1], g["main"][2]), g["k_main"], g["c_main"], "LEFT", 0),
-	                                            ("RIGHT_MAIN", g["main"], g["k_main"], g["c_main"], "RIGHT", 0)):
+	# A skid as a JSBSim BOGEY: no brake, no steering; along its axis the "rolling" friction is the shoe's SKID_MU; across
+	# it a cornering table SKID_MU sin(slip): together a single force SKID_MU N against the contact point's velocity (the
+	# along-axis part is SKID_MU, not SKID_MU cos(slip): within 1.4 % up to 10 deg of slip)
+	slips = [-180, -150, -120, -90, -60, -40, -20, -10, -5, -2, 0, 2, 5, 10, 20, 40, 60, 90, 120, 150, 180]
+	corner = "\n".join("          %5d %8.4f" % (a, SKID_MU * math.sin(math.radians(a))) for a in slips)
+	for name, (x, y, z), k, c in (("NOSE", g["nose"], g["k_nose"], g["c_nose"]),
+	                              ("LEFT_MAIN", (g["main"][0], -g["main"][1], g["main"][2]), g["k_main"], g["c_main"]),
+	                              ("RIGHT_MAIN", g["main"], g["k_main"], g["c_main"])):
 		out.append('''    <contact type="BOGEY" name="%s">
       <location unit="M"> <x>%.4f</x> <y>%.4f</y> <z>%.4f</z> </location>
-      <static_friction> 0.8 </static_friction> <dynamic_friction> 0.5 </dynamic_friction> <rolling_friction> 0.02 </rolling_friction>
+      <static_friction> %.2f </static_friction> <dynamic_friction> %.2f </dynamic_friction> <rolling_friction> %.2f </rolling_friction>
       <spring_coeff unit="N/M"> %.0f </spring_coeff> <damping_coeff unit="N/M/SEC"> %.0f </damping_coeff>
-      <max_steer unit="DEG"> %d </max_steer> <brake_group> %s </brake_group> <retractable>1</retractable>
-    </contact>''' % (name, x, y, z, k, c, steer, brake))
+      <max_steer unit="DEG"> 0 </max_steer> <brake_group> NONE </brake_group> <retractable>1</retractable>
+      <table name="CORNERING_COEFF" type="internal">
+        <tableData>
+%s
+        </tableData>
+      </table>
+    </contact>''' % (name, x, y, z, SKID_MU, SKID_MU, SKID_MU, k, c, corner))
 	j = WR.up.shape[0] // 2
-	for name, x in (("NOSE_SKID", 0.30), ("KEEL", 1.80), ("TAIL", LENGTH)):
+	for name, x in (("NOSE_BUMPER", 0.30), ("KEEL", 1.80), ("TAIL", LENGTH)):
 		z = float(np.interp(x, WR.lo[j, :, 0], WR.lo[j, :, 2]))
 		out.append('''    <contact type="STRUCTURE" name="%s">
       <location unit="M"> <x>%.4f</x> <y>0</y> <z>%.4f</z> </location>
@@ -1042,7 +1138,12 @@ def rcs_xml():
 
 def make_xml(T, path=os.path.join(ROOT, "aircraft", "waverider", "waverider.xml")):
 	M, cg, I = mass_properties(("orbital-engine propellant",))
-	zp = mid_z(X_PROP)
+	mp = oms_prop()
+	if DESIGN == "layout4":                                  # MMH ahead of the common bulkhead, NTO behind it
+		xf, xo, zp = TANK_4[0] - TANK_4_HALF, TANK_4[0] + TANK_4_HALF, TANK_4[2]
+	else:
+		xf = xo = X_PROP
+		zp = mid_z(X_PROP)
 	txt = '''<?xml version="1.0"?>
 <!-- GENERATED by lv/wr_vehicle.py - edit that file, not this one.
   Step 19 waverider: the step-18 cone-derived waverider (Mach 14 design, 12 deg shock), 2.82 m, 210 kg.
@@ -1085,7 +1186,7 @@ def make_xml(T, path=os.path.join(ROOT, "aircraft", "waverider", "waverider.xml"
   </propulsion>
 %s%s%s</fdm_config>
 ''' % (M_BLEND[0], M_BLEND[1], S_REF, B_REF, C_REF, X_REF, Z_REF, I[0, 0], I[1, 1], I[2, 2], IXZ_SIGN * I[0, 2], M, cg[0], cg[2],
-	       gear_xml(), LENGTH, mid_z(LENGTH), X_PROP, zp, OMS_PROP / 2, OMS_PROP / 2, X_PROP, zp, OMS_PROP / 2, OMS_PROP / 2,
+	       gear_xml(), LENGTH, mid_z(LENGTH), xf, zp, mp / 2, mp / 2, xo, zp, mp / 2, mp / 2,
 	       fcs_xml(), aero_xml(T), rcs_xml())
 	os.makedirs(os.path.dirname(path), exist_ok=True)
 	open(path, "w").write(txt)
@@ -1372,7 +1473,7 @@ def report(T=None):
 		print("  rudders split %d deg (speedbrake) at 110 m/s: glide %.1f deg, L/D %.2f" % (sb, gam, ld))
 	ta = tail_angle()
 	rho = 1.225
-	ml = mass - OMS_PROP
+	ml = mass - oms_prop()
 	for hb in (None, 0.45):
 		c = coeffs(T, 0.18, ta - 2, 0, {"ell": 12, "elr": 12}, h_over_b=hb, gear=1)
 		cl = lift_drag(c, ta - 2)[0]
@@ -1381,9 +1482,10 @@ def report(T=None):
 	for V, h in ((70, 500.0), (110, 3000.0), (160, 8000.0)):
 		a, de, gam, lo, la = modes(T, V, h)
 		print("  modes at %d m/s, %.0f km (alpha %.1f): longitudinal %s; lateral %s" % (V, h / 1e3, a, "; ".join(describe(lo)), "; ".join(describe(la))))
-	print("trim (elevons, body flap -15 deg above Mach 3, 0 below) and stability about the CG, per degree:")
+	bfh = 0.0 if DESIGN == "layout4" else -15.0
+	print("trim (elevons, body flap %+.0f deg above Mach 3, 0 below) and stability about the CG, per degree:" % bfh)
 	for M, a in ((0.3, 8), (0.3, 14), (2.0, 10), (5.0, 20), (10.0, 25), (15.0, 25), (25.0, 25), (25.0, 35)):
-		bf = -15.0 if M >= 3 else 0.0
+		bf = bfh if M >= 3 else 0.0
 		de = trim_elevon(T, M, a, cg, bf=bf, Re=3e5 if M > 3 else 1e7)
 		d = static_derivs(T, M, a, cg, Re=3e5 if M > 3 else 1e7, defl={"ell": de, "elr": de, "bf": bf})
 		cl, cd = lift_drag(coeffs(T, M, a, 0, {"ell": de, "elr": de, "bf": bf}, Re=3e5 if M > 3 else 1e7), a)

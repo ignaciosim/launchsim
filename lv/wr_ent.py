@@ -4,11 +4,12 @@
 software (fsw/wr_ent.c) in the loop; then, unless --entry-only, the TAEM and landing flight software (fsw/wr_alg.c)
 in the same simulation, to the stop.
 
-  PYTHONPATH=.pylib python3 lv/wr_ent.py [--dv 115] [--az 60] [--range KM] [--drange KM] [--cross 0] [--dgam 0]
+  PYTHONPATH=.pylib python3 lv/wr_ent.py [--dv 105] [--az 60] [--range KM] [--drange KM] [--cross 0] [--dgam 0]
                                          [--rho 1.0] [--kcx 1.0] [--kcz 1.0] [--dcm 0] [--set k=v ...] [--entry-only]
                                          [--replay results/wr_ent/replay.npz]
 
-The entry interface follows from the 400 km orbit and the deorbit burn --dv, as for the HL-20 (lv/sp_entry.py): its
+The entry interface follows from the orbit (V.H_ORBIT: 300 km since chapter 27.6, the launcher inserting the vehicle
+directly; 400 km before) and the deorbit burn --dv, as for the HL-20 (lv/sp_entry.py): its
 inertial speed and flight-path angle, less the Earth's rotation. It is placed on the great circle arriving at the HAC
 exit with azimuth --az, as far out as the ground would plan it: the pre-entry flown, plus the flight software's own
 range prediction at range factor 1 (--range overrides, --drange adds an error). Dispersions: --rho density factor,
@@ -70,7 +71,7 @@ def entry_interface(efs, rng, az_f, cross, dv, dgam=0.0, h=SPE.H_EI):
 	lon_t = p.rw_lon + p.x_hx * math.sin(p.rw_hdg) / (RE_S * math.cos(p.rw_lat))
 	lat, lon = SPE.destination(lat_t, lon_t, math.radians(az_f) + math.pi, rng + p.r_taem)
 	hdi = SPE.azimuth(lat, lon, lat_t, lon_t) + math.radians(cross)
-	vi, gi = SPE.ei_from_deorbit(dv)
+	vi, gi = SPE.ei_from_deorbit(dv, V.H_ORBIT)
 	gi = math.radians(gi + dgam)
 	vn = vi * math.cos(gi) * math.cos(hdi)
 	ve = vi * math.cos(gi) * math.sin(hdi) - OMEGA * (RE_S + h) * math.cos(lat)
@@ -97,7 +98,7 @@ def entry_plant(efs, ic, rho_k=1.0, k_cx=1.0, k_cz=1.0, dcm=0.0):
 	return f
 
 
-def plan_range(az_f=60.0, cross=0.0, dv=115.0, dgam=0.0, fsw_set=None, T=None):
+def plan_range(az_f=60.0, cross=0.0, dv=105.0, dgam=0.0, fsw_set=None, T=None):
 	"""the ground's choice of entry-interface range: fly the pre-entry from a trial distance, then add the flight
 	software's own range prediction at range factor 1"""
 	r0 = 10000e3
@@ -171,7 +172,7 @@ def fly_entry(f, efs, t_max, quiet=False, rho_k=1.0, stop_at=None):
 	return res, A
 
 
-def run(out=None, rng=None, az_f=60.0, cross=0.0, dv=115.0, dgam=0.0, rho_k=1.0, k_cx=1.0, k_cz=1.0, dcm=0.0, drange=0.0,
+def run(out=None, rng=None, az_f=60.0, cross=0.0, dv=105.0, dgam=0.0, rho_k=1.0, k_cx=1.0, k_cz=1.0, dcm=0.0, drange=0.0,
         t_max=3000.0, quiet=False, fsw_set=None, entry_only=False, stop_at=None, T=None, taem_set=None, replay_path=None):
 	efs = entry_software(T, fsw_set)
 	if rng is None:
@@ -183,7 +184,7 @@ def run(out=None, rng=None, az_f=60.0, cross=0.0, dv=115.0, dgam=0.0, rho_k=1.0,
 		import replay
 		f = replay.Recorder(f, "waverider")
 	if not quiet:
-		vi, gi = SPE.ei_from_deorbit(dv)
+		vi, gi = SPE.ei_from_deorbit(dv, V.H_ORBIT)
 		print("entry interface (deorbit burn %.0f m/s: inertial %.0f m/s at %.2f deg): %.2f deg, %.2f deg, 120 km, Earth-relative %.0f m/s at "
 		      "%.2f deg, heading %.1f deg; %.0f km to the TAEM interface; %.1f kg" % (dv, vi, gi + dgam, ic["ic/lat-geod-deg"], ic["ic/long-gc-deg"],
 		                                                                            speed, gamma, ic["ic/psi-true-deg"], rng / 1e3, efs.p.mass))
@@ -249,7 +250,7 @@ def report(r):
 def main():
 	ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 	ap.add_argument("--out", default="results/wr_ent")
-	ap.add_argument("--dv", type=float, default=115.0)
+	ap.add_argument("--dv", type=float, default=105.0, help="deorbit burn [m/s] (105 from 300 km gives the -1.55 deg entry angle that 115 gave from 400 km)")
 	ap.add_argument("--az", type=float, default=60.0)
 	ap.add_argument("--range", type=float, default=None)
 	ap.add_argument("--drange", type=float, default=0.0)

@@ -566,7 +566,7 @@ The flights are conservative: the model still carries the old kick stage's mass,
 vehicle's orbit moves from 400 to **300 km**. That also shortens its natural decay, a safety gain if it fails in orbit.
 
 **Sizing the deorbit propellant.** The burn chapter 26 flew was 115 m/s; with 20 % reserve, 138 m/s. At Isp 320 s
-and mixture ratio 1.65, for the final entry mass of 181 kg that is **8.2 kg of MMH/NTO, 7.0 litres**. It goes in one
+and mixture ratio 1.65, for the final entry mass of 184 kg that is **8.3 kg of MMH/NTO, 7.1 litres**. It goes in one
 common-bulkhead tank of Ø 0.17 × 0.42 m (8.3 litres, with 10 % ullage), against 31 litres before. The pressurant
 bottle shrinks to Ø 0.12 m, and the tanks' dry mass to an ASSUMED 2.5 kg.
 
@@ -578,9 +578,10 @@ that is about 15 kg.
 
 **The ballast.** Without ballast, layout 4's CG at entry is at **70.2 %**. The vehicle is lighter, and the heavy
 propellant that sat near the middle is gone, so the aft equipment and the fixed structure weigh more in the
-balance. Bringing it to 66 % takes **17.6 kg of tungsten**. No box fits ahead of x = 1.0 m, where the inside is a
-lens 2 to 9 cm deep, so the ballast is a casting machined to the inner mould line, filling the nose from its start
-at 0.49 m to about 0.85 m (0.91 litres, centroid at x ≈ 0.75 m). Tungsten alloy is the usual choice for a trim mass
+balance. The layout search estimated **17.6 kg of tungsten** to bring it to 66 %; the vehicle model built from the
+layout needs **20.4 kg** (see "The vehicle rebuilt" below for why). No box fits ahead of x = 1.0 m, where the inside
+is a lens 2 to 9 cm deep, so the ballast is a casting machined to the inner mould line, filling the nose from its
+start at 0.49 m to 0.864 m (1.06 litres, centroid at x = 0.766 m). Tungsten alloy is the usual choice for a trim mass
 where space is short, because it is more than twice as dense as steel.
 
 ![Layout 4](../docs/wr_layout_final.png)
@@ -598,23 +599,84 @@ the gear slots and actuators (dark and grey); and the tungsten casting in the no
 | | Step 18 vehicle (mass budget, 23.4) | Layout 4 |
 |---|---|---|
 | Orbit | 400 km, the spaceplane circularises itself | 300 km, inserted directly by the launcher |
-| Orbital propellant | 28.5 kg MMH/NTO (458 m/s) | 8.2 kg (138 m/s: the deorbit burn + 20 %) |
+| Orbital propellant | 28.5 kg MMH/NTO (458 m/s) | 8.3 kg (138 m/s: the deorbit burn + 20 %) |
 | Landing gear | wheels (nose x 0.85 m, mains x 2.10 m) | skids (nose x 1.00 m, mains x 2.40 m) |
 | Payload | 30.1 kg, no defined volume | 7.4 l canister, about 15 kg |
-| Nose ballast | none | 17.6 kg of tungsten |
-| Mass at launch / at entry | 210 / 183.5 kg | 189 / 181 kg |
+| Nose ballast | none | 20.4 kg of tungsten |
+| Mass at launch / at entry | 210 / 183.5 kg | 192.0 / 183.7 kg |
 | CG at entry | 61.5 % | 66 % |
-| Pitch, about the CG | stable hypersonically, slightly unstable subsonically | unstable at every speed: Cmα +0.0016/deg at Mach 15, +0.0024/deg at Mach 0.3 |
-| Entry trim (Mach 15, α 25°) | elevons −9.8°, body flap −15° | elevons +14.3°, body flap 0° |
+| Pitch, about the CG | stable hypersonically, slightly unstable subsonically | unstable at every speed: Cmα +0.0015/deg at Mach 15, +0.0023/deg at Mach 0.3 |
+| Entry trim (Mach 15, α 25°) | elevons −9.8°, body flap −15° | elevons +14.1°, body flap 0° |
 
 The vehicle carries more tungsten than payload. That is the honest price of this shape: a waverider sized for L/D
 inside a fairing has its volume at the back, where a cargo carrier cannot use it. The sandbox keeps the result
 because the control problem it creates is the interesting one.
 
-**What changes downstream.** The vehicle model (`lv/wr_vehicle.py`) takes its mass properties from layout 4, not
-from the mass budget's solved positions. The gear becomes three skids with sliding friction. The mission starts from
-a 300 km orbit. Then the linear analysis is redone on the airframe that is now unstable everywhere, and the landing,
-TAEM and entry are re-tuned and re-flown. Those results will be added here.
+**The vehicle rebuilt.** `lv/wr_vehicle.py` now builds the layout-4 vehicle by default (`DESIGN = "layout4"`; the
+step 18–26 vehicle is still there as `"budget"`). Every inside item sits where layout 4 put it, each group's mass
+shared among its units by volume. The structure, the heat shield and the leading edges keep their distributions over
+the surface. Then:
+
+- **The margin follows the units.** The 10 % mass margin sits at the CG of the items it covers. The layout search
+  had left it where the old mass budget put it, about 0.2 m further forward. Moving 13 kg aft by 0.2 m is what
+  raises the tungsten from 17.6 to **20.4 kg** (the longer casting's centroid, x 0.766 m, included). The model's figure is the consistent one: a margin is growth of the
+  items, so it grows where they are.
+- **The payload** is the 7.4 l canister at 14.7 kg (ASSUMED 2 kg/l).
+- **The tungsten** is solved for a CG at 66 % at entry, at the casting's centroid (x 0.766, z −0.232 m).
+- **The deorbit propellant** follows from the entry mass with the rocket equation: 8.26 kg. In the JSBSim model it is
+  two tanks either side of the common bulkhead at x 1.65 and 1.85 m. The entry starts with the 2 kg the 105 m/s burn
+  leaves.
+
+| | Step 18–26 vehicle | Layout-4 vehicle |
+|---|---|---|
+| Mass at entry | 181.5 kg (+2 kg propellant) | 183.7 kg (+2 kg propellant) |
+| CG at entry | x 1.753 m (61.5 %) | x 1.881 m (66.0 %), z −0.375 m |
+| Inertia about the CG, Ixx / Iyy / Izz / Ixz | 6.9 / 81.0 / 83.2 / −8.5 kg m² | 7.4 / 97.0 / 100.0 / −10.8 kg m² |
+| Subsonic pitch (about the CG, 70 m/s, sea level) | slightly unstable | divergent, doubling in 0.20 s (0.13 s at 160 m/s, 8 km) |
+
+The pitch inertia grows by 20 %: mass moves to both ends, the tungsten to the nose and the equipment to the back.
+The doubling time is the control number. An airframe that doubles its pitch error in 0.13–0.20 s needs a pitch loop
+several times faster than that divergence, and actuators faster still. The X-29, the classic unstable demonstrator,
+doubled in about 0.12 s.
+
+**The orbit.** The entry (`lv/wr_ent.py`) now starts from 300 km. To keep the same entry flight-path angle (−1.55° at
+120 km), the deorbit burn drops from 115 to **105 m/s**. The entry speed is 47 m/s lower (7839 against 7886 m/s
+inertial). The burn is within the 138 m/s the propellant was sized for.
+
+**The skids in JSBSim.** Each skid is a JSBSim gear contact with no brake and no steering. Along its axis the
+friction coefficient is μ = 0.30 (ASSUMED: a steel or composite shoe on a dry lakebed or graded strip). Across it, a
+cornering table μ·sin(slip) makes the friction a single force against the contact point's velocity, as a sliding
+shoe's is. The gear-down drag halves to ΔCD 0.010 (ASSUMED). A ground test, releasing the vehicle onto the runway
+with the gear down:
+
+| Start | Result |
+|---|---|
+| 10 m/s, aligned | 0.30 g deceleration (μ exactly); stops in 17 m |
+| 10 m/s, body yawed 10° off its velocity | 0.30 g; the heading turns back toward the velocity, 10° → 8.6°: the main skids' friction aft of the CG wins over the nose skid's |
+| 50 m/s, aligned | stops in 380 m (pure friction would take 425 m; the 5° nose-down attitude adds negative lift, so more normal force, plus drag) |
+
+While sliding, the nose skid carries 47 % of the weight, against 37 % at rest. The friction acts 0.39 m below the
+CG and pitches the vehicle nose-down, the load transfer a braking car shows.
+
+**The first landing, and the first problem.** The landing flight software of chapter 24 flew the rebuilt vehicle
+unchanged, from 3000 m on the outer glideslope. The approach, flare and touchdown were good: 484 m past the
+threshold at 0.71 m/s sink, stopped at 978 m. The pitch law inverts the on-board aerodynamic model, which now holds
+the unstable airframe, so it needed no retuning in the air. The derotation failed. The instant the main skids
+touched, the nose fell: pitch rate −71°/s, elevons saturated at full nose-up (−30°) within 0.05 s, and the nose skid
+hit at 4.8 g about 0.3 s later. Three effects add up:
+
+- the main skids are 0.52 m aft of the CG, against 0.35 m for the wheels, so their normal force pitches the nose
+  down harder;
+- their sliding friction acts below the CG and adds to it;
+- the airframe is unstable: as the nose drops, α drops, and the aerodynamic moment pitches it further down.
+
+A wheel rolls and lets the nose come down under control. A skid grabs. Fixing this derotation comes first in the
+re-tuning, along with:
+
+- a new body-flap schedule for the entry: at 66 % the Mach 15 trim needs the flap at 0°, where the software holds
+  −20°, and α 35° at Mach 25 does not trim at 0°;
+- the linear analysis of every pitch loop on the new plant;
+- re-flying TAEM, the entry and the campaigns.
 
 ```
 python3 lv/wr_layout.py                                       # the IML, layout 1, the checks and the first figures of 27.6 (layouts 2-4: layout_2(), layout_2b(), layout_3(), layout_4(payload_first=True))

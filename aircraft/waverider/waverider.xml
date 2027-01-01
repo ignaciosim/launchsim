@@ -14,33 +14,108 @@
     <location name="AERORP" unit="M"> <x>1.7670</x> <y>0</y> <z>-0.4292</z> </location>
   </metrics>
   <mass_balance>
-    <ixx unit="KG*M2"> 6.880 </ixx>
-    <iyy unit="KG*M2"> 80.992 </iyy>
-    <izz unit="KG*M2"> 83.229 </izz>
-    <ixz unit="KG*M2"> 8.518 </ixz>
-    <emptywt unit="KG"> 181.500 </emptywt>
-    <location name="CG" unit="M"> <x>1.7532</x> <y>0</y> <z>-0.3526</z> </location>
+    <ixx unit="KG*M2"> 7.410 </ixx>
+    <iyy unit="KG*M2"> 96.966 </iyy>
+    <izz unit="KG*M2"> 99.952 </izz>
+    <ixz unit="KG*M2"> 10.830 </ixz>
+    <emptywt unit="KG"> 183.728 </emptywt>
+    <location name="CG" unit="M"> <x>1.8810</x> <y>0</y> <z>-0.3748</z> </location>
   </mass_balance>
   <ground_reactions>
     <contact type="BOGEY" name="NOSE">
-      <location unit="M"> <x>0.8500</x> <y>0.0000</y> <z>-0.8692</z> </location>
-      <static_friction> 0.8 </static_friction> <dynamic_friction> 0.5 </dynamic_friction> <rolling_friction> 0.02 </rolling_friction>
-      <spring_coeff unit="N/M"> 14000 </spring_coeff> <damping_coeff unit="N/M/SEC"> 800 </damping_coeff>
-      <max_steer unit="DEG"> 10 </max_steer> <brake_group> NONE </brake_group> <retractable>1</retractable>
+      <location unit="M"> <x>1.0000</x> <y>0.0000</y> <z>-0.6830</z> </location>
+      <static_friction> 0.30 </static_friction> <dynamic_friction> 0.30 </dynamic_friction> <rolling_friction> 0.30 </rolling_friction>
+      <spring_coeff unit="N/M"> 22000 </spring_coeff> <damping_coeff unit="N/M/SEC"> 1000 </damping_coeff>
+      <max_steer unit="DEG"> 0 </max_steer> <brake_group> NONE </brake_group> <retractable>1</retractable>
+      <table name="CORNERING_COEFF" type="internal">
+        <tableData>
+           -180  -0.0000
+           -150  -0.1500
+           -120  -0.2598
+            -90  -0.3000
+            -60  -0.2598
+            -40  -0.1928
+            -20  -0.1026
+            -10  -0.0521
+             -5  -0.0261
+             -2  -0.0105
+              0   0.0000
+              2   0.0105
+              5   0.0261
+             10   0.0521
+             20   0.1026
+             40   0.1928
+             60   0.2598
+             90   0.3000
+            120   0.2598
+            150   0.1500
+            180   0.0000
+        </tableData>
+      </table>
     </contact>
     <contact type="BOGEY" name="LEFT_MAIN">
-      <location unit="M"> <x>2.1000</x> <y>-0.3000</y> <z>-0.8842</z> </location>
-      <static_friction> 0.8 </static_friction> <dynamic_friction> 0.5 </dynamic_friction> <rolling_friction> 0.02 </rolling_friction>
+      <location unit="M"> <x>2.4000</x> <y>-0.3000</y> <z>-0.8055</z> </location>
+      <static_friction> 0.30 </static_friction> <dynamic_friction> 0.30 </dynamic_friction> <rolling_friction> 0.30 </rolling_friction>
       <spring_coeff unit="N/M"> 30000 </spring_coeff> <damping_coeff unit="N/M/SEC"> 1800 </damping_coeff>
-      <max_steer unit="DEG"> 0 </max_steer> <brake_group> LEFT </brake_group> <retractable>1</retractable>
+      <max_steer unit="DEG"> 0 </max_steer> <brake_group> NONE </brake_group> <retractable>1</retractable>
+      <table name="CORNERING_COEFF" type="internal">
+        <tableData>
+           -180  -0.0000
+           -150  -0.1500
+           -120  -0.2598
+            -90  -0.3000
+            -60  -0.2598
+            -40  -0.1928
+            -20  -0.1026
+            -10  -0.0521
+             -5  -0.0261
+             -2  -0.0105
+              0   0.0000
+              2   0.0105
+              5   0.0261
+             10   0.0521
+             20   0.1026
+             40   0.1928
+             60   0.2598
+             90   0.3000
+            120   0.2598
+            150   0.1500
+            180   0.0000
+        </tableData>
+      </table>
     </contact>
     <contact type="BOGEY" name="RIGHT_MAIN">
-      <location unit="M"> <x>2.1000</x> <y>0.3000</y> <z>-0.8842</z> </location>
-      <static_friction> 0.8 </static_friction> <dynamic_friction> 0.5 </dynamic_friction> <rolling_friction> 0.02 </rolling_friction>
+      <location unit="M"> <x>2.4000</x> <y>0.3000</y> <z>-0.8055</z> </location>
+      <static_friction> 0.30 </static_friction> <dynamic_friction> 0.30 </dynamic_friction> <rolling_friction> 0.30 </rolling_friction>
       <spring_coeff unit="N/M"> 30000 </spring_coeff> <damping_coeff unit="N/M/SEC"> 1800 </damping_coeff>
-      <max_steer unit="DEG"> 0 </max_steer> <brake_group> RIGHT </brake_group> <retractable>1</retractable>
+      <max_steer unit="DEG"> 0 </max_steer> <brake_group> NONE </brake_group> <retractable>1</retractable>
+      <table name="CORNERING_COEFF" type="internal">
+        <tableData>
+           -180  -0.0000
+           -150  -0.1500
+           -120  -0.2598
+            -90  -0.3000
+            -60  -0.2598
+            -40  -0.1928
+            -20  -0.1026
+            -10  -0.0521
+             -5  -0.0261
+             -2  -0.0105
+              0   0.0000
+              2   0.0105
+              5   0.0261
+             10   0.0521
+             20   0.1026
+             40   0.1928
+             60   0.2598
+             90   0.3000
+            120   0.2598
+            150   0.1500
+            180   0.0000
+        </tableData>
+      </table>
     </contact>
-    <contact type="STRUCTURE" name="NOSE_SKID">
+    <contact type="STRUCTURE" name="NOSE_BUMPER">
       <location unit="M"> <x>0.3000</x> <y>0</y> <z>-0.2216</z> </location>
       <static_friction> 0.8 </static_friction> <dynamic_friction> 0.5 </dynamic_friction>
       <spring_coeff unit="N/M"> 100000 </spring_coeff> <damping_coeff unit="N/M/SEC"> 10000 </damping_coeff>
@@ -75,12 +150,12 @@
       </thruster>
     </engine>
     <tank type="FUEL">
-      <location unit="M"> <x>1.7500</x> <y>0</y> <z>-0.3274</z> </location>
-      <capacity unit="KG"> 14.25 </capacity> <contents unit="KG"> 14.25 </contents>
+      <location unit="M"> <x>1.6530</x> <y>0</y> <z>-0.3130</z> </location>
+      <capacity unit="KG"> 4.13 </capacity> <contents unit="KG"> 4.13 </contents>
     </tank>
     <tank type="OXIDIZER">
-      <location unit="M"> <x>1.7500</x> <y>0</y> <z>-0.3274</z> </location>
-      <capacity unit="KG"> 14.25 </capacity> <contents unit="KG"> 14.25 </contents>
+      <location unit="M"> <x>1.8530</x> <y>0</y> <z>-0.3130</z> </location>
+      <capacity unit="KG"> 4.13 </capacity> <contents unit="KG"> 4.13 </contents>
     </tank>
   </propulsion>
   <flight_control name="waverider">
@@ -311,7 +386,7 @@
         26  -18.0093  0.00343886  -1.95045e-05  2.55947e-05  4.14548e-05  2.22883e-05  0
         28  0.186162  0.0521958  0.000278921  0.00014503  7.61514e-05  3.54375e-05  0
         30  -0.187637  0.0459118  0.000711081  0.00029651  0.0001161  5.01494e-05  0
-        </tableData> </table> <property>wr/sub-cx-extra</property> <product> <value>-0.02</value> <property>gear/gear-pos-norm</property> </product> <table> <independentVar>fcs/ell-pos-deg</independentVar> <tableData>
+        </tableData> </table> <property>wr/sub-cx-extra</property> <product> <value>-0.01</value> <property>gear/gear-pos-norm</property> </product> <table> <independentVar>fcs/ell-pos-deg</independentVar> <tableData>
         -30  -0.0128915
         -27.5  -0.0109945
         -25  -0.00921004

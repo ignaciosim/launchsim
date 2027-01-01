@@ -554,7 +554,7 @@ def unit_volume(u):
 def layout_mass(units, x_target=None, exclude=(), masses=None):
 	"""the CG with the budget's inside items moved to the units (each group's mass shared by volume), and the
 	tungsten at BALLAST_X that brings the CG back to x_target (the budget's CG when None)"""
-	mb = [row for row in V.mass_budget() if not any(row[0].startswith(e) for e in exclude)]
+	mb = [row for row in V.mass_budget("budget") if not any(row[0].startswith(e) for e in exclude)]
 	for k, m in (masses or {}).items():                      # changed masses: {start of the line's name: kg}
 		mb = [(n, m if n.startswith(k) else mm, P, w, g) for n, mm, P, w, g in mb]
 	cen = lambda P, w: (P * w[:, None]).sum(0) / w.sum()
