@@ -63,6 +63,15 @@ def make_plant(ic, surf0, wind=(0.0, 0.0), plant_set=None):
 	return f
 
 
+def skid_friction(f):
+	"""the skids' friction as one force SKID_MU N against the contact point's velocity: the XML gives the cornering part
+	(SKID_MU sin(slip)); the along-axis part, SKID_MU cos(slip), is set here every step (JSBSim's rolling friction is a
+	constant otherwise, which at 20 deg of crab pushes sideways as hard as the rudders' side force)"""
+	for k in range(3):
+		if f["gear/unit[%d]/WOW" % k] > 0:
+			f["gear/unit[%d]/rolling_friction_coeff" % k] = V.SKID_MU * abs(math.cos(math.radians(f["gear/unit[%d]/slip-angle-deg" % k])))
+
+
 def fly(f, fsw, t_max=200.0, quiet=False, rw=None, log_every=1, k_cm=1.0, rate=None):
 	"""the flight software flies the plant f to the stop, a crash or t_max. k_cm: plant pitch-stiffness scale (an
 	extra pitching moment (k_cm - 1) * dCm/dalpha * (alpha - alpha_ref), applied through wr/dcm). rate: actuator rate
@@ -127,6 +136,7 @@ def fly(f, fsw, t_max=200.0, quiet=False, rw=None, log_every=1, k_cm=1.0, rate=N
 				             f["moments/n-gear-lbsft"] * LBFT, f["forces/fby-gear-lbs"] * LBF])
 			if c.mode == MODES.index("STOPPED"):
 				break
+		skid_friction(f)
 		f.run()
 		airborne = f["gear/unit[1]/WOW"] == 0 and f["gear/unit[2]/WOW"] == 0
 		if (f["position/h-agl-ft"] < -5 or f["velocities/vt-fps"] != f["velocities/vt-fps"] or (airborne and abs(f["aero/alpha-deg"]) > 60)

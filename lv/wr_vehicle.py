@@ -655,14 +655,14 @@ def thickness(x):
 
 # Two designs. "budget" is the step 18-23 vehicle: masses from fractions, the payload and ballast solved to put the CG at
 # 61.5 % with the total at the launcher's 210 kg, positions where they balance (chapter 23.4). "layout4" (the default
-# since chapter 27.6) is the vehicle as packed: every unit where layout 4 placed it (lv/wr_layout.py), the launcher
+# since chapter 27.9) is the vehicle as packed: every unit where layout 4 placed it (lv/wr_layout.py), the launcher
 # inserting it directly into a 300 km orbit, only the deorbit propellant on board, a 7.4 l payload canister, and the
 # tungsten casting in the nose sized for a CG at 66 % at entry.
 DESIGN = "layout4"
 X_CG_BUDGET = 0.615 * LENGTH                 # the budget design's CG (README 23.4: the trade; 58.5 % before the fold-free shape)
 X_BALLAST = 0.40                             # the budget design's ballast station
 MASS_TOTAL = 210.0                           # the budget design's total: the launcher's payload + kick stage, as the HL-20's
-X_CG_LAYOUT = 0.66 * LENGTH                  # layout 4: the CG at entry (27.6: aft, pitch stabilised actively)
+X_CG_LAYOUT = 0.66 * LENGTH                  # layout 4: the CG at entry (27.8: aft, pitch stabilised actively)
 X_CG_TARGET = X_CG_LAYOUT if DESIGN == "layout4" else X_CG_BUDGET
 
 # [name, kg, x [m] or a distribution, group]. Distributed items: "shell" (all surfaces by area), "lower", "upper",
@@ -688,7 +688,7 @@ RCS_PROP, OMS_PROP_BUDGET = 4.0, 28.5          # propellant [kg]; the budget des
 X_PROP = round(X_CG_BUDGET, 2)                 # the budget design's tanks at its CG (the CG does not move as it burns)
 X_PAYLOAD = 1.45                               # the budget design's payload bay
 
-# layout 4 (27.6): positions in the structural frame [m] with each group's share (by unit volume), from
+# layout 4 (27.8): positions in the structural frame [m] with each group's share (by unit volume), from
 # results/waverider/layout4p.json (lv/wr_layout.py layout_4(payload_first=True)), keyed by the start of the line's name
 LAYOUT_4 = {
 	"avionics": [(1.44, 0.0, -0.318, 0.1606), (1.84, -0.12, -0.347, 0.1606), (2.44, 0.0, -0.473, 0.2082), (1.84, 0.12, -0.348, 0.1446),
@@ -700,7 +700,7 @@ LAYOUT_4 = {
 	"orbital engine (": [(2.67, 0.0, -0.513, 1.0)],
 	"elevon and body-flap": [(2.66, 0.13, -0.519, 0.4615), (2.68, 0.28, -0.478, 0.2692), (2.68, -0.28, -0.478, 0.2692)],
 	"rudder actuators": [(2.62, 0.25, -0.456, 0.5), (2.62, -0.25, -0.456, 0.5)],
-	"nose gear": [(1.10, 0.0, -0.245, 1.0)],         # the bay from 0.90 to 1.30 m (the skid folds forward; 27.6)
+	"nose gear": [(1.10, 0.0, -0.245, 1.0)],         # the bay from 0.90 to 1.30 m (the skid folds forward; 27.10)
 	"main gear": [(2.23, 0.19, -0.399, 0.5), (2.23, -0.19, -0.399, 0.5)],
 }
 LAYOUT_4_MASS = {"nose gear": ("nose skid (strut, shoe, fold actuator, uplock)", 2.5),   # the wheeled legs' masses kept (ASSUMED)
@@ -711,7 +711,7 @@ TANK_4_HALF = 0.10                             # the two halves' centres, either
 HYDRAZINE_4 = [(2.6, 0.12, -0.383, 0.5), (2.6, -0.12, -0.383, 0.5)]
 PAYLOAD_4 = (14.7, (2.163, -0.03, -0.39))      # the 7.4 l canister at 2 kg/l (ASSUMED: product and container)
 BALLAST_4 = (0.766, 0.0, -0.232)               # the tungsten casting's centroid (fills the nose from 0.49 to ~0.86 m: about 1.05 l, 20 kg)
-H_ORBIT = 300e3                                # the orbit [m]: the launcher inserts the vehicle directly (27.6)
+H_ORBIT = 300e3                                # the orbit [m]: the launcher inserts the vehicle directly (27.8)
 DV_DEORBIT, ISP_OMS = 138.0, 320.0             # the deorbit burn with 20 % reserve [m/s], the engine's Isp [s]
 
 
@@ -822,10 +822,10 @@ def mass_properties(without=()):
 
 
 # ------------------------------------------------------------------------- landing gear, reaction jets
-# Three skids (chapter 27.6: a wheel well needs 20 cm of depth the body does not have where the gear must go; a skid
+# Three skids (chapter 27.7: a wheel well needs 20 cm of depth the body does not have where the gear must go; a skid
 # folds flat). The mains at x 2.40 m, shoes at |y| 0.30 m, contact low enough for the base to clear the runway to 14.7 deg
 # of pitch; the nose skid at x 1.30 m, long enough (0.48 m) to rest the vehicle 4 deg nose-UP. That is the derotation
-# fix of chapter 27.6: once the mains touch, no control surface can hold the nose (they act almost on the main skids'
+# fix of chapter 27.10: once the mains touch, no control surface can hold the nose (they act almost on the main skids'
 # line), so it falls, and it falls faster the further it must rotate. 9 deg at touchdown to +4 deg on the ground: the
 # nose meets the runway at ~0.8 m/s, against ~2.0 m/s with the first design (5 deg nose-down). The shoes slide: friction
 # SKID_MU (a steel or composite shoe on a dry lakebed or graded strip; ASSUMED) against the contact point's velocity.
@@ -1093,8 +1093,8 @@ def gear_xml():
 	g = GEAR
 	out = []
 	# A skid as a JSBSim BOGEY: no brake, no steering; along its axis the "rolling" friction is the shoe's SKID_MU; across
-	# it a cornering table SKID_MU sin(slip): together a single force SKID_MU N against the contact point's velocity (the
-	# along-axis part is SKID_MU, not SKID_MU cos(slip): within 1.4 % up to 10 deg of slip)
+	# it a cornering table SKID_MU sin(slip); the along-axis part is set to SKID_MU cos(slip) every step by the plant loop
+	# (lv/wr_land.py skid_friction, 27.11): together a single force SKID_MU N against the contact point's velocity
 	slips = [-180, -150, -120, -90, -60, -40, -20, -10, -5, -2, 0, 2, 5, 10, 20, 40, 60, 90, 120, 150, 180]
 	corner = "\n".join("          %5d %8.4f" % (a, SKID_MU * math.sin(math.radians(a))) for a in slips)
 	for name, (x, y, z), k, c in (("NOSE", g["nose"], g["k_nose"], g["c_nose"]),

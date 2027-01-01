@@ -8,7 +8,7 @@ in the same simulation, to the stop.
                                          [--rho 1.0] [--kcx 1.0] [--kcz 1.0] [--dcm 0] [--set k=v ...] [--entry-only]
                                          [--replay results/wr_ent/replay.npz]
 
-The entry interface follows from the orbit (V.H_ORBIT: 300 km since chapter 27.6, the launcher inserting the vehicle
+The entry interface follows from the orbit (V.H_ORBIT: 300 km since chapter 27.8, the launcher inserting the vehicle
 directly; 400 km before) and the deorbit burn --dv, as for the HL-20 (lv/sp_entry.py): its
 inertial speed and flight-path angle, less the Earth's rotation. It is placed on the great circle arriving at the HAC
 exit with azimuth --az, as far out as the ground would plan it: the pre-entry flown, plus the flight software's own

@@ -9,7 +9,8 @@ and the flight software never notices.
 
 Mechanical design is where that stops. This chapter follows the waverider from those surfaces to a **solid model**:
 a CAD model with real volumes, parts, gaps and mechanisms. It grows in steps, each ending in a model you can open in
-FreeCAD and a set of checks against the simulation. Step 1, the outer shape, is done. As everywhere in this README,
+FreeCAD and a set of checks against the simulation. Step 1, the outer shape, and step 2, the inside (which turned
+into a redesign: skids, a smaller tank, a CG further aft, a rebuilt vehicle model), are done. As everywhere in this README,
 the thread is control: what each mechanical decision does to the plant that chapters 24 to 26 controlled.
 
 ### 27.1 How a vehicle like this comes together
@@ -156,7 +157,7 @@ flap, not a control problem, but the kind of error the model uncertainty must co
 Near the tips the body is thinner than the 3 cm flap: at the hinge line (x = 2.63 m) it is 2.0 cm thick at 0.43 m,
 and thinner than 3 cm from 0.420 m outward. That is why each elevon breaks through the upper surface in the pictures,
 on the step-18 shape and on the fold-free one alike. A hinge, its fitting and an actuator need depth, so the
-mechanisms step (27.7) will have to pull the elevon's outer end inboard, or taper the flap. Either way that changes
+mechanisms step (27.12, step 4) will have to pull the elevon's outer end inboard, or taper the flap. Either way that changes
 the elevon's area and moment arm, so it changes Lδa and Nδa, the two derivatives chapter 26 was built around (26.5).
 
 ### 27.4 The redesign: a waverider without the fold
@@ -380,6 +381,8 @@ the earlier chapters:
 - **Scale the vehicle up.** Volume grows with the cube of the length, the planform with the square. The fairing set
   the size (27.4).
 
+### 27.7 The landing gear: skids instead of wheels
+
 **The decision: skids instead of wheels.** The first look left four ways out, all of them architectural. Two more
 came up while weighing them. They were compared on three things: what each does to the packaging, to the chain this
 sandbox flies (launch, entry, TAEM, autoland), and to the control problem:
@@ -420,8 +423,7 @@ at touchdown the struts shrink from 0.37 to 0.23 m. They pivot inboard (|y| = 0.
 enough), are canted out so the shoes touch at |y| = 0.30 m, and fold forward into their slots, so air load and gravity
 help them down. The nose skid sits at x = 1.00 m on a 0.34 m strut that folds aft. On the ground the vehicle rests
 5° nose-down, so after main touchdown at about 11° of pitch it derotates through about 16°. (The first landings
-showed that this rotation is what hurts: the nose skid moved to x = 1.30 m and 4° nose-up, see "The derotation"
-below.)
+showed that this rotation is what hurts: the nose skid moved to x = 1.30 m and 4° nose-up, see 27.10.)
 
 **What skids do to the control problem.** A tyre grips sideways, but a sliding shoe does not: its friction simply
 opposes the velocity of the contact point. That makes the ground run a different plant:
@@ -434,6 +436,8 @@ opposes the velocity of the contact point. That makes the ground run a different
   about 30 m/s heading is set only by the skids' geometry. Chapter 24's rollout law is replaced by a new question:
   is the sliding vehicle directionally stable, and how far off the centreline does it stop? That is for step 5, when
   the skids go into the JSBSim model.
+
+### 27.8 Closing the layout: the CG, the propulsion and the payload
 
 **Layout 2: packing around the skids.** With wheels out of the way, the units were placed again. Fixed first:
 
@@ -581,7 +585,7 @@ that is about 15 kg.
 **The ballast.** Without ballast, layout 4's CG at entry is at **70.2 %**. The vehicle is lighter, and the heavy
 propellant that sat near the middle is gone, so the aft equipment and the fixed structure weigh more in the
 balance. The layout search estimated **17.6 kg of tungsten** to bring it to 66 %; the vehicle model built from the
-layout needs **20.1 kg** (see "The vehicle rebuilt" below for why). No box fits ahead of x = 1.0 m, where the inside
+layout needs **20.1 kg** (27.9 explains why). No box fits ahead of x = 1.0 m, where the inside
 is a lens 2 to 9 cm deep, so the ballast is a casting machined to the inner mould line, filling the nose from its
 start at 0.49 m to about 0.86 m (1.04 litres, centroid at x ≈ 0.765 m). Tungsten alloy is the usual choice for a trim mass
 where space is short, because it is more than twice as dense as steel.
@@ -614,14 +618,20 @@ The vehicle carries more tungsten than payload. That is the honest price of this
 inside a fairing has its volume at the back, where a cargo carrier cannot use it. The sandbox keeps the result
 because the control problem it creates is the interesting one.
 
-**The vehicle rebuilt.** `lv/wr_vehicle.py` now builds the layout-4 vehicle by default (`DESIGN = "layout4"`; the
+```
+python3 lv/wr_layout.py                                       # the IML, layout 1, the checks and the first figures of 27.6 (layouts 2-4 of 27.8: layout_2(), layout_2b(), layout_3(), layout_4(payload_first=True))
+```
+
+### 27.9 The vehicle rebuilt from the layout
+
+`lv/wr_vehicle.py` now builds the layout-4 vehicle by default (`DESIGN = "layout4"`; the
 step 18–26 vehicle is still there as `"budget"`). Every inside item sits where layout 4 put it, each group's mass
 shared among its units by volume. The structure, the heat shield and the leading edges keep their distributions over
 the surface. Then:
 
 - **The margin follows the units.** The 10 % mass margin sits at the CG of the items it covers. The layout search
   had left it where the old mass budget put it, about 0.2 m further forward. Moving 13 kg aft by 0.2 m is what
-  raises the tungsten from 17.6 to **20.1 kg** (the longer casting's centroid, x 0.766 m, and the nose skid bay of the derotation fix below included). The model's figure is the consistent one: a margin is growth of the
+  raises the tungsten from 17.6 to **20.1 kg** (the longer casting's centroid, x 0.766 m, and the nose skid bay of the derotation fix, 27.10, included). The model's figure is the consistent one: a margin is growth of the
   items, so it grows where they are.
 - **The payload** is the 7.4 l canister at 14.7 kg (ASSUMED 2 kg/l).
 - **The tungsten** is solved for a CG at 66 % at entry, at the casting's centroid (x 0.766, z −0.232 m).
@@ -660,7 +670,9 @@ with the gear down:
 While sliding, the nose skid (at x 1.00 m in this first design) carries 47 % of the weight, against 37 % at rest. The friction acts 0.39 m below the
 CG and pitches the vehicle nose-down, the load transfer a braking car shows.
 
-**The first landing, and the first problem.** The landing flight software of chapter 24 flew the rebuilt vehicle
+### 27.10 Touchdown on skids: the derotation
+
+**The first landing.** The landing flight software of chapter 24 flew the rebuilt vehicle
 unchanged, from 3000 m on the outer glideslope. The approach, flare and touchdown were good: 484 m past the
 threshold at 0.71 m/s sink, stopped at 978 m. The pitch law inverts the on-board aerodynamic model, which now holds
 the unstable airframe, so it needed no retuning in the air. The derotation failed. The instant the main skids
@@ -735,39 +747,79 @@ touchdown; the ground attitude decides where the fall ends.*
 
 **The flight software.** It needs no change for the derotation: it cannot help, and it does not harm. Its derotation
 mode still commands −4°/s and saturates the elevons for the 0.15 s the fall lasts. That is now documented in
-`lv/wr_vehicle.py` with the gear. The landing with the final gear, with the approach unchanged:
+`lv/wr_vehicle.py` with the gear. The landing with the final gear, with the approach and the chapter 24 rollout law
+unchanged:
 
-| Case | Touchdown | Stop | Largest distance off the centreline |
-|---|---|---|---|
-| Calm | 484 m, 0.71 m/s sink | 1024 m | 0.29 m |
-| 5 m/s crosswind | 482 m, 0.69 m/s | 1026 m | **8.8 m** |
-| 5 m/s headwind, 5 m/s crosswind from the left | 480 m, 0.73 m/s | 976 m | **7.8 m** |
+| Case | Stop | Largest distance off the centreline |
+|---|---|---|
+| Calm | 1024 m | 0.29 m |
+| 5 m/s crosswind | 1033 m | **8.1 m** |
+| 8 m/s crosswind | 1031 m | **14.9 m** |
 
-**The next ground problem: the crosswind.** A tyre resists sideways motion; a sliding shoe does not. Its friction
-only opposes the contact point's velocity, whatever its direction. In a crosswind the vehicle drifts downwind as it
-slides, and with the nose skid carrying almost half the weight its friction does not straighten it. An 8.8 m drift
-is acceptable on a lakebed and on the wide runways entry vehicles use, but not something to leave unaddressed. The
-rollout law, written for steerable wheels and brakes, has to become a skid law: the rudders while the air is fast
-enough, then nothing. That comes with the re-tuning, along with:
+### 27.11 The crosswind on skids (parked)
 
-- a new body-flap schedule for the entry: at 66 % the Mach 15 trim needs the flap at 0°, where the software holds
-  −20°, and α 35° at Mach 25 does not trim at 0°;
-- the linear analysis of every pitch loop on the new plant;
-- re-flying TAEM, the entry and the campaigns.
+A tyre resists sideways motion; a sliding shoe does not. Its friction opposes the contact point's velocity, whatever
+its direction, so in a crosswind the vehicle drifts downwind as it slides: about 2 m per m/s of crosswind. An attempt
+at a skid rollout law showed why no control law fixes it, and the problem is parked until the design returns to the
+ground run.
 
-```
-python3 lv/wr_layout.py                                       # the IML, layout 1, the checks and the first figures of 27.6 (layouts 2-4: layout_2(), layout_2b(), layout_3(), layout_4(payload_first=True))
-```
+**First, a model fix.** JSBSim's "rolling" friction of a gear contact is a constant. With the cornering table
+μ·sin(slip) that made the skid friction μ along the skid and μ·sin(slip) across it. That is right at small slip, but
+at 20° of crab it pushes sideways about 14 N more than a real shoe, as much as the aerodynamic forces in play. The
+plant loop (`lv/wr_land.py`, `skid_friction`) now sets the along-skid part to μ·cos(slip) every step, so the friction
+is exactly μN against the contact point's velocity at any angle.
 
-### 27.7 What comes next
+**The lateral plant.** Sideways, the sliding vehicle obeys m·v̇y = Y − μN·vy/V. Friction only damps sideways velocity,
+with a lag m·V/(μN) of about 17 s at 50 m/s. It gives no force to steer with. The steering force must be aerodynamic.
+
+**The law that was tried.** The skids do not care where the nose points. So instead of holding the heading on the
+runway, as a wheel law must, the law commanded the sideslip, and the vehicle crabbed into the wind:
+
+- zero sideslip, plus a correction from the distance and speed off the centreline;
+- no decrab before touchdown;
+- the speedbrake shut at touchdown. Its drag acts along the air-relative velocity, which a crosswind tilts sideways.
+
+The law did no better than the heading law (10–11 m in 5 m/s). Doubling its gains, or widening its sideslip limit,
+changed nothing.
+
+**Why.** A sideways force needs sideslip, and sideslip needs the rudders to hold it against the vehicle's
+weathervane stability. The rudders sit on the fins, so their own side force opposes the sideslip's. That leaves
+about 28 % of CYβ. Then turning the vehicle to make that force turns its drag too, and resolved along the runway the
+two cancel. Computed with the yaw trimmed by the rudders, at 45 m/s in 5 m/s of crosswind:
+
+| Commanded sideslip | −12° | −9° | −6° | −3° | 0° | +3° |
+|---|---|---|---|---|---|---|
+| Lateral force along the runway (negative: downwind) | −12.4 N | −10.5 N | −9.7 N | −10.0 N | −10.9 N | −12.1 N |
+
+Whatever the sideslip, about 10 N pushes downwind. That is the drag times the crosswind angle, D·wc/V. It is the same
+at 25 m/s (about 6 N). Friction settles the drift speed at vy ≈ D·wc/(μN), close to 1 m/s at high speed, and the
+drift accumulates over the 18 s slide. **This vehicle has no aerodynamic lateral authority on the ground.** The
+rudders can set its heading, but not push it sideways.
+
+**Runner skids do not fix it alone.** A skid with a keel, like a sled runner, grips harder sideways (0.7) than along
+(0.3). Tried: 12–16 m of drift in 5 m/s with either law. A runner makes the skids track their own axis, but the
+vehicle still has no way to steer that axis against the drift without a steerable contact.
+
+**The ways out, for later:**
+
+- **Operational.** Land into the wind, with a crosswind limit. A lakebed offers any direction and hundreds of metres
+  of width, as at Edwards. This is how the X-15 and the early lifting bodies landed.
+- **A steerable contact.** A nose wheel, as on the X-15 (skids aft, wheels forward), or a steerable nose runner, gives
+  the cornering force aerodynamics cannot. Its well needs depth the nose does not have, which is why the nose skid
+  was chosen.
+- **The side jets.** The four outboard-firing jets give 10 N sideways, as much as the drag's push at 45 m/s and more
+  than it below that. They would cost about 0.1 kg of the 4 kg of hydrazine. But firing hydrazine thrusters on a
+  runway is a ground-safety question.
+
+### 27.12 What comes next
 
 | Step | What | What it gives the simulation |
 |---|---|---|
 | 1 (done) | Outer mould line as a solid, checked against the aerodynamics | The volume correction, the fold and the redesign, the elevon span problem |
-| 2 (done, 27.6) | Inner mould line and internal arrangement: thermal protection thickness inward, frames and spars, tanks, avionics, battery, gear wells; interference checks | Whether 210 kg fits in 0.29 m³; the CG and inertias from real geometry, compared with the mass budget's (23.4) |
+| 2 (done, 27.6–27.10) | Inner mould line and internal arrangement: thermal protection thickness inward, tanks, avionics, battery, gear bays; interference checks; the gear changed to skids; the layout closed; the vehicle model rebuilt from it | It did not fit as specified: skids, direct insertion to 300 km, a deorbit-only tank, a 7.4 l payload, 20 kg of tungsten, CG 66 %; mass properties from real positions (27.9) |
 | 3 | Structure and thermal protection sized on the entry's heat and loads: leading-edge parts at 40 mm radius, tiles and blankets, expansion gaps, hot or cold structure | The mass of the structure; where the IML loses depth |
 | 4 | Mechanisms: hinges, coves and gap seals, actuators sized on the logged hinge moments and rates, gear retraction and doors | Actuator bandwidth and rate limits, surface areas that changed |
-| 5 | Close the loop: CAD mass properties into `lv/wr_vehicle.py`, campaigns flown again | What the mechanical design costs the control system |
+| 5 | Close the loop: CAD mass properties into `lv/wr_vehicle.py` (begun in 27.9 from the layout), campaigns flown again | What the mechanical design costs the control system |
 
 What step 1 assumes:
 

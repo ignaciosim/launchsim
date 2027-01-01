@@ -152,7 +152,12 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [The redesign: a waverider without the fold (27.4)](chapters/27-from-sketch-to-solid-the-waveriders.md#274-the-redesign-a-waverider-without-the-fold)
     - [Opening the model in FreeCAD (27.5)](chapters/27-from-sketch-to-solid-the-waveriders.md#275-opening-the-model-in-freecad)
     - [Step 2: what goes inside (27.6)](chapters/27-from-sketch-to-solid-the-waveriders.md#276-step-2-what-goes-inside)
-    - [What comes next (27.7)](chapters/27-from-sketch-to-solid-the-waveriders.md#277-what-comes-next)
+    - [The landing gear: skids instead of wheels (27.7)](chapters/27-from-sketch-to-solid-the-waveriders.md#277-the-landing-gear-skids-instead-of-wheels)
+    - [Closing the layout: the CG, the propulsion and the payload (27.8)](chapters/27-from-sketch-to-solid-the-waveriders.md#278-closing-the-layout-the-cg-the-propulsion-and-the-payload)
+    - [The vehicle rebuilt from the layout (27.9)](chapters/27-from-sketch-to-solid-the-waveriders.md#279-the-vehicle-rebuilt-from-the-layout)
+    - [Touchdown on skids: the derotation (27.10)](chapters/27-from-sketch-to-solid-the-waveriders.md#2710-touchdown-on-skids-the-derotation)
+    - [The crosswind on skids (parked) (27.11)](chapters/27-from-sketch-to-solid-the-waveriders.md#2711-the-crosswind-on-skids-parked)
+    - [What comes next (27.12)](chapters/27-from-sketch-to-solid-the-waveriders.md#2712-what-comes-next)
 
 ---
 
@@ -292,7 +297,7 @@ and it stops with an error if the library's data structures no longer match the 
 | `docs/wr_entry_sketches.py` | The waverider's avionics figures (26.9) |
 | `lv/wr_cad.py` | The waverider as a solid model (CadQuery): the outer mould line from the aerodynamic surfaces, its checks against them, `cad/*.step`, the figures of chapter 27 |
 | `lv/cad_render.py` | Off-screen VTK renders of the CAD models for the README |
-| `lv/wr_layout.py` | The waverider's inside (27.6): inner mould line, unit layouts, fit, clash and CG checks, figures |
+| `lv/wr_layout.py` | The waverider's inside (27.6–27.8): inner mould line, unit layouts, fit, clash and CG checks, figures |
 | `chapters/` | Chapters 3–27 of this documentation, one markdown file each (linked from the contents) |
 | `cad/` | STEP files of the waverider (open in FreeCAD or any CAD tool; millimetres, structural frame) |
 | `lv/spcfs.py` | The simulator's side of the cFS link: a drop-in replacement for the in-process flight software (`--cfs`) |
