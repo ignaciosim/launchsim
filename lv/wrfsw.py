@@ -46,7 +46,7 @@ _TA = ["r_hac", "x_hx", "hac_side", "phi_taem", "k_chi", "k_rad", "k_radd", "k_h
 
 class Params(ctypes.Structure):
 	_fields_ = ([(n, D) for n in _P] + [(n, (D * N_A) * N_M) for n in _T] + [(n, D) for n in _G] + [("taem", D)] +
-	            [(n, D * N_REF) for n in ("ref_r", "ref_h", "ref_e")] + [(n, D) for n in _TA] + [("m_kp", D * 2), ("alpha_mld", D * N_M)])
+	            [(n, D * N_REF) for n in ("ref_r", "ref_h", "ref_e")] + [(n, D) for n in _TA] + [("m_kp", D * 2), ("alpha_mld", D * N_M), ("tau_qc", D)])
 
 
 def onboard_tables(V, T=None):

@@ -133,6 +133,9 @@ typedef struct {
 	double k_p_sup, m_kp[2];            /* TAEM roll-rate gain above Mach m_kp[1] (k_p below m_kp[0]; blended between):
 	                                       lower where the ailerons are weak (chapter 26) */
 	double alpha_mld[WR_N_M];          /* angle of attack of maximum L/D, trimmed, by Mach [rad] */
+	double tau_qc;                     /* approach and landing: time constant of the pitch-rate command's prefilter [s]
+	                                      (0: none). Smooths the steps at the pre-flare (curvature 0 -> V^2/r) so the
+	                                      elevons stay off their rate limit (chapter 29.9) */
 } WrParams;
 
 typedef struct {
@@ -149,6 +152,8 @@ typedef struct {
 	double wind[2];                     /* wind estimate, runway frame [m/s] */
 	int mep;                            /* the HAC moved to the minimum entry point */
 	double x_hx;                        /* the HAC exit in use [m]: x_hx, or x_mep */
+	double qc_f;                        /* the prefiltered pitch-rate command [rad/s] */
+	int qc_on;                          /* the prefilter holds a value */
 } WrState;
 
 void WR_Sizes(int *out);               /* sizeof WrSensors, WrCommands, WrParams, WrState */

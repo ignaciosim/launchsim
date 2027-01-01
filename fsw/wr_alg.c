@@ -56,6 +56,7 @@ void WR_Defaults(WrParams *p)
 	p->gam_igs = 4.5 * D2R;
 	p->x_igs = 350.0;
 	p->r_pf = 2000.0;
+	p->tau_qc = 0.0;
 	p->v_ref = 110.0;
 	p->k_wind = 1.0;
 	p->tau_flare = 2.2;
@@ -507,6 +508,13 @@ void WR_Step(WrState *s, const WrParams *p, const WrSensors *in, WrCommands *out
 			double th_cmd = ga_cmd + a_req + p->k_gam * (ga_cmd - ga);
 			alpha_cmd = a_req;
 			q_cmd = gdot + p->k_th * (th_cmd - th);
+		}
+		if (p->tau_qc > 0.0) {                          /* prefilter: a step in the command becomes a ramp */
+			if (!s->qc_on)
+				s->qc_f = q_cmd;
+			s->qc_f += (q_cmd - s->qc_f) * dt / (p->tau_qc + dt);
+			q_cmd = s->qc_f;
+			s->qc_on = 1;
 		}
 		if (s->mode == WR_FLARE)
 			q_cmd = fmax(q_cmd, -1.0 * D2R);            /* one-way flare: never pitch down quickly near the runway */

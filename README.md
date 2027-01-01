@@ -180,8 +180,11 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [The loads, phase by phase (29.4)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#294-the-loads-phase-by-phase)
     - [The battery (29.5)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#295-the-battery)
     - [How long in orbit (29.6)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#296-how-long-in-orbit)
-    - [Interfaces (next) (29.7)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#297-interfaces-next)
-    - [What is assumed (29.8)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#298-what-is-assumed)
+    - [The data architecture (29.7)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#297-the-data-architecture)
+    - [The links, timed (29.8)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#298-the-links-timed)
+    - [The pitch loop's transport delay (29.9)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#299-the-pitch-loops-transport-delay)
+    - [Flying it: delay at the pre-flare (29.10)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#2910-flying-it-delay-at-the-pre-flare)
+    - [What is assumed (29.11)](chapters/29-the-waveriders-avionics-power-and-interfaces.md#2911-what-is-assumed)
 
 ---
 

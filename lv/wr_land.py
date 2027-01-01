@@ -72,10 +72,14 @@ def skid_friction(f):
 			f["gear/unit[%d]/rolling_friction_coeff" % k] = V.SKID_MU * abs(math.cos(math.radians(f["gear/unit[%d]/slip-angle-deg" % k])))
 
 
-def fly(f, fsw, t_max=200.0, quiet=False, rw=None, log_every=1, k_cm=1.0, rate=None):
+def fly(f, fsw, t_max=200.0, quiet=False, rw=None, log_every=1, k_cm=1.0, rate=None, delay=0):
 	"""the flight software flies the plant f to the stop, a crash or t_max. k_cm: plant pitch-stiffness scale (an
 	extra pitching moment (k_cm - 1) * dCm/dalpha * (alpha - alpha_ref), applied through wr/dcm). rate: actuator rate
-	limit [deg/s] enforced here on the commands (the XML actuators then follow within their own, faster limit)."""
+	limit [deg/s] enforced here on the commands (the XML actuators then follow within their own, faster limit).
+	delay: whole flight-software frames between the software's surface commands and the plant (transport delay,
+	chapter 29.9); the software keeps its own, undelayed commands."""
+	import collections
+	held = collections.deque()
 	rw = rw or Runway()
 	hd = math.radians(rw.rw["heading"])
 	rows, ev = [], {}
@@ -109,8 +113,10 @@ def fly(f, fsw, t_max=200.0, quiet=False, rw=None, log_every=1, k_cm=1.0, rate=N
 			s.wow_main = int(f["gear/unit[1]/WOW"] > 0 or f["gear/unit[2]/WOW"] > 0)
 			s.wow_nose = int(f["gear/unit/WOW"] > 0)
 			c = fsw.step()
+			held.append(list(c.surf))
+			surf = held.popleft() if len(held) > delay else held[0]
 			for k, name in enumerate(V.SURF):
-				u = c.surf[k]
+				u = surf[k]
 				if rate is not None:
 					u = cmd_prev[name] + max(-rate / 60.0, min(rate / 60.0, u - cmd_prev[name]))
 					cmd_prev[name] = u
@@ -169,7 +175,7 @@ def glide_trim(T, v, h, gam_target):
 
 
 def run(out=None, wind_head=0.0, wind_cross=0.0, dh=0.0, dy=0.0, dv=0.0, t_max=200.0, quiet=False, fsw_set=None, plant_set=None,
-        k_cm=1.0, rate=None, T=None):
+        k_cm=1.0, rate=None, T=None, delay=0):
 	rw = Runway()
 	T = V.build_tables(False) if T is None else T
 	fsw = LandingSoftware()
@@ -190,7 +196,7 @@ def run(out=None, wind_head=0.0, wind_cross=0.0, dh=0.0, dy=0.0, dv=0.0, t_max=2
 	wnd = wind_ne(wind_head, wind_cross)
 	ic = initial_state(rw, x0, dy, h0, RUNWAY["heading"], v0, -p.gam_ogs, math.radians(a0), wnd)
 	f = make_plant(ic, {"ell": de0, "elr": de0, "rul": sb0, "rur": -sb0}, wnd, plant_set)
-	A, ev = fly(f, fsw, t_max, quiet, rw, 1, k_cm, rate)
+	A, ev = fly(f, fsw, t_max, quiet, rw, 1, k_cm, rate, delay)
 	res = summary(A, ev, p)
 	if out:
 		os.makedirs(out, exist_ok=True)
