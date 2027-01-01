@@ -811,13 +811,125 @@ vehicle still has no way to steer that axis against the drift without a steerabl
   than it below that. They would cost about 0.1 kg of the 4 kg of hydrazine. But firing hydrazine thrusters on a
   runway is a ground-safety question.
 
-### 27.12 What comes next
+### 27.12 Step 3a: the skid gear as parts
+
+27.7 put three skids on the vehicle and 27.10 moved the nose skid to x 1.30 m, 4° nose-up. Until now those skids
+were points with a spring and a damper in the JSBSim model, and boxes in the layout. This step turns them into
+parts. `lv/wr_gear.py` builds each leg in CadQuery. It weighs every part from its CAD volume and its material, and it
+checks three things: the stowed leg stays inside the inner mould line, it misses the units of layout 4, and it
+clears them along the whole fold. It also writes `cad/wr_gear_deployed.step` and `cad/wr_gear_stowed.step`.
+
+![The skid gear deployed](../docs/wr_gear_deployed.png)
+
+**What a leg is made of.** Each of the three legs has the same parts:
+
+| Part | What it does | Material, process |
+|---|---|---|
+| Trunnion fitting | Carries the leg's pivot on a frame of the structure | Ti-6Al-4V, machined from plate and pocketed (40 % of its envelope is metal, ASSUMED) |
+| Pivot pin | The hinge; double shear through the fitting | 17-4PH steel, ground |
+| Shock strut (oleo) | A short oil-and-gas shock absorber: the spring and damper of the JSBSim model (k 30 kN/m, c 1800 N s/m on a main) | Cylinder: 7075-T7351 aluminium, anodised. Piston: 300M steel, hard-chromed |
+| Shoe | The sliding part. It sits on a pitch pin over its centre, so it lies flat on the ground whatever the strut's angle, and its toe is turned up so it rides over bumps instead of digging in | Body: Ti-6Al-4V. Wear strip: Inconel 718, replaceable, bolted. The rollout's energy goes into the strips as heat (27.7), so the strip is a nickel alloy that stays hard when hot |
+| Lock strut | A telescoping gas spring from the structure to a collar on the strut. It pushes the leg down when the uplock lets go, and locks mechanically at full stroke: it is the downlock and the drag brace in one part | Ti-6Al-4V tubes |
+| Uplock | A hook that holds the leg stowed. A solenoid releases it, with a pyrotechnic cutter as the backup | Aluminium housing, steel hook |
+| Door | A piece of the lower surface, skin and tiles, on a hinge along one edge. The stowed leg holds it shut against the seal | The panel counts as structure and tiles (23.4); its hinges, latch and seal are ASSUMED at 0.12 kg |
+
+There is **no retraction actuator**. The gear goes down once per flight, at the end, and the ground crew resets it.
+The Shuttle worked the same way: gravity and springs pulled its gear down, and a pyrotechnic backup was there for an
+uplock that stuck. For the avionics this is one discrete output per leg (uplock release), one pyro channel per leg,
+and two discrete inputs per leg (uplocked, downlocked). Deploying the gear is a sequenced command, not a servo loop.
+The avionics step takes these up as interfaces.
+
+**How the mains fold.** A main skid stands canted out: its pivot is at |y| 0.19 m on the floor and its shoe is
+at |y| 0.30 m, 0.33 m lower. Stowed, it has to lie along the floor, pointing forward, in a slot 0.40 m long between the
+tank and the outer units. Two hinges (fold forward, then swing in) would mean two mechanisms. One hinge is enough
+if its axis is **skewed**: the axis perpendicular to both the deployed and the stowed strut directions,
+`n = d_deployed × d_stowed`. A rotation of 105° about that one axis takes the strut from one direction to the other.
+The axis comes out as (0.07, 0.94, 0.34), almost the y axis tilted 20° down outboard. The shoe swings on its pitch pin
+to lie flat under the strut. This is the way retracting gear usually lands in an odd-shaped bay: a single skewed
+pivot, not a chain of hinges.
+
+![Right main skid folding](../docs/wr_gear_main_fold.png)
+
+**How the nose skid folds.** The nose skid's pivot is at x 1.32 m and its strut is 0.54 m long. The bay ahead of the
+pivot stops at the tungsten casting (x 0.864 m, 27.8). A rigid 0.54 m strut plus half a shoe does not fit, so as the
+leg folds a link pulls the oleo shut by 0.18 m. The stowed strut is 0.36 m long. The shoe came down from 0.24 to
+0.20 m to stay clear of the casting. The bay runs from x 0.87 to 1.35 m, a little longer than the 0.90–1.30 m box of
+27.10. The fold check finds no clash.
+
+![The gear stowed](../docs/wr_gear_stowed.png)
+
+**Fit.** Stowed, every part of the three legs stays inside the inner mould line: 1.3 mm at the closest point on the
+mains and 8.7 mm on the nose. It also misses every unit of layout 4 and the casting. Eight intermediate poses along
+each fold find no clash either. Getting there took three changes, and each is a real design result:
+
+- The first main trunnion sat on top of a star tracker. The pivot moved forward to x 2.37 m and the bay to 1.975 m.
+- The uplocks first hung from the roof, 55 mm outside the body. They now sit on the bay floor, where the stowed
+  strut's end lands.
+- The nose shoe first reached into the casting. Its pitch pin had been placed ahead of the shoe's centre, to make the
+  shoe trail like a castor. That was wrong twice over. A pin that lets the shoe pitch freely puts the load straight
+  under the pin, so the contact point was no longer the x of the vehicle model. And a pitch pin does not line the
+  shoe up in yaw anyway. The pin went back to the centre, and the nose shoe got shorter.
+
+**Loads.** The limit cases are ASSUMED, since nothing has been drop-tested:
+
+- a main skid takes 1.5 times the vehicle's weight (a touchdown on one skid at a load factor of 3);
+- the nose skid takes 2.5 kN, the slap-down of 27.10;
+- friction adds 0.3 of the vertical load, pushing aft;
+- a side case adds another 0.3 sideways.
+
+Ultimate loads are 1.5 times limit. The leg is a strut and a lock strut meeting at the pivot, so the statics are a
+moment balance about the skewed axis:
+
+| Leg, case | Foot force [N] | Lock strut [N] | Pivot pin [N] | Strut bending [N m] | Cylinder [MPa] (7075 yields at 390) |
+|---|---|---|---|---|---|
+| Main, vertical + friction | 2849 | 3190 | 4649 | 288 | 140 |
+| Main, + side | 2964 | 3436 | 4970 | 224 | 112 |
+| Nose, vertical + friction | 2610 | 3256 | 4503 | 277 | 173 |
+| Nose, + side | 2716 | 3256 | 4565 | 421 | 256 |
+
+The nose cylinder, bent sideways, is the part with the least margin: 256 MPa ultimate against 390 MPa yield. The first
+nose cylinder (Ø36×2.2 mm) came out at 354 MPa, so it went up to Ø40×2.5 mm. The lock struts (about 70 MPa in
+Ti-6Al-4V) and the pins (about 23 MPa shear) are sized by stiffness and by the smallest part anyone would machine,
+not by strength. These are hand calculations on the CAD geometry, not finite-element results. They size the tubes and
+they find the critical part, nothing more.
+
+**Mass.** Each part's mass is its CAD volume times its material's density. The machined fittings are pocketed: only
+40–55 % of their envelope is metal (ASSUMED).
+
+| | Main skid (each) [kg] | Nose skid [kg] |
+|---|---|---|
+| Trunnion fitting + pivot pin | 0.27 | 0.27 |
+| Shock strut (cylinder + piston) | 0.59 | 0.70 |
+| Shoe (body + wear strip + pitch pin and clevis) | 1.37 | 0.82 |
+| Lock strut (tubes, collar, anchor) | 0.30 | 0.32 |
+| Uplock | 0.05 | 0.05 |
+| Door hardware (ASSUMED) | 0.12 | 0.12 |
+| **Total** | **2.73** | **2.19** |
+| Budget (`LAYOUT_4_MASS`, kept from the wheeled legs) | 3.0 | 2.5 |
+
+The gear comes in at 7.6 kg against the 8.5 kg budget. The shoes dominate: the wear strip alone is 0.39 kg per main.
+The 0.9 kg margin is kept, not spent. The oleo's internals (seals, the metering pin, the oil), the wiring and the pyro
+cutters are not modelled yet, and they will use part of it.
+
+**What this step does not do yet.**
+
+- The oleo's stroke and its spring curve are not derived from the geometry. The JSBSim model keeps its linear
+  spring and damper (27.9).
+- The frames the trunnions sit on are step 3b, the structure.
+- The door seal's thermal design is not done. It is the hardest part of a door on the windward side of an entry
+  vehicle, and it belongs with the thermal protection.
+
+```
+PYTHONPATH=.cadlib python3 lv/wr_gear.py     # parts, masses, loads, fit and fold checks, cad/wr_gear_*.step, docs/wr_gear_*.png
+```
+
+### 27.13 What comes next
 
 | Step | What | What it gives the simulation |
 |---|---|---|
 | 1 (done) | Outer mould line as a solid, checked against the aerodynamics | The volume correction, the fold and the redesign, the elevon span problem |
 | 2 (done, 27.6–27.10) | Inner mould line and internal arrangement: thermal protection thickness inward, tanks, avionics, battery, gear bays; interference checks; the gear changed to skids; the layout closed; the vehicle model rebuilt from it | It did not fit as specified: skids, direct insertion to 300 km, a deorbit-only tank, a 7.4 l payload, 20 kg of tungsten, CG 66 %; mass properties from real positions (27.9) |
-| 3 | Structure and thermal protection sized on the entry's heat and loads: leading-edge parts at 40 mm radius, tiles and blankets, expansion gaps, hot or cold structure | The mass of the structure; where the IML loses depth |
+| 3 (gear done, 27.12) | The skid gear as parts (27.12); structure and thermal protection sized on the entry's heat and loads: leading-edge parts at 40 mm radius, tiles and blankets, expansion gaps, hot or cold structure | The mass of the structure; where the IML loses depth |
 | 4 | Mechanisms: hinges, coves and gap seals, actuators sized on the logged hinge moments and rates, gear retraction and doors | Actuator bandwidth and rate limits, surface areas that changed |
 | 5 | Close the loop: CAD mass properties into `lv/wr_vehicle.py` (begun in 27.9 from the layout), campaigns flown again | What the mechanical design costs the control system |
 
