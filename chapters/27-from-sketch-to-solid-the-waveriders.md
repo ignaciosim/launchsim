@@ -1071,6 +1071,9 @@ The assembly sequence is in the figure above:
 A laser tracker checks the outer mould line at each stage. The tiles are fitted to the surface as built, not as
 drawn.
 
+[Chapter 28](28-building-the-waverider-the-factory.md) follows these processes through a factory: the machines, the
+rooms, the tooling, each part's routing, and the schedule of the first vehicle.
+
 **What the structure asks of the rest.**
 
 - **Venting.** The body is closed. In the fairing it sees the pressure fall from 1 bar to near vacuum in a couple of
@@ -1113,4 +1116,4 @@ python3 lv/wr_cad.py                                          # the solid, the c
 
 ---
 
-*[Contents](../README.md#contents) · [← 26. Bringing the waverider in from orbit: hypersonic entry (step 22)](26-bringing-the-waverider-in-from-orbit.md)*
+*[Contents](../README.md#contents) · [← 26. Bringing the waverider in from orbit: hypersonic entry (step 22)](26-bringing-the-waverider-in-from-orbit.md) · [28. Building the waverider: the factory →](28-building-the-waverider-the-factory.md)*

@@ -160,6 +160,19 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [The skid gear as parts (27.12)](chapters/27-from-sketch-to-solid-the-waveriders.md#2712-step-3a-the-skid-gear-as-parts)
     - [The structure, and how it is built (27.13)](chapters/27-from-sketch-to-solid-the-waveriders.md#2713-step-3b-the-structure-and-how-it-is-built)
     - [What comes next (27.14)](chapters/27-from-sketch-to-solid-the-waveriders.md#2714-what-comes-next)
+28. [Building the waverider: the factory, its machines and its schedule](chapters/28-building-the-waverider-the-factory.md#28-building-the-waverider-the-factory-its-machines-and-its-schedule)
+    - [What is built, and what is bought (28.1)](chapters/28-building-the-waverider-the-factory.md#281-what-is-built-and-what-is-bought)
+    - [The factory (28.2)](chapters/28-building-the-waverider-the-factory.md#282-the-factory)
+    - [Tooling: what must exist before the first part (28.3)](chapters/28-building-the-waverider-the-factory.md#283-tooling-what-must-exist-before-the-first-part)
+    - [The composites shop: the lower skin, step by step (28.4)](chapters/28-building-the-waverider-the-factory.md#284-the-composites-shop-the-lower-skin-step-by-step)
+    - [The metal shop (28.5)](chapters/28-building-the-waverider-the-factory.md#285-the-metal-shop)
+    - [The tile shop (28.6)](chapters/28-building-the-waverider-the-factory.md#286-the-tile-shop)
+    - [The bought-in hot structure and nose mass (28.7)](chapters/28-building-the-waverider-the-factory.md#287-the-bought-in-hot-structure-and-nose-mass)
+    - [The assembly hall (28.8)](chapters/28-building-the-waverider-the-factory.md#288-the-assembly-hall)
+    - [Test and acceptance: mass properties and the flight software (28.9)](chapters/28-building-the-waverider-the-factory.md#289-test-and-acceptance-mass-properties-and-the-flight-software)
+    - [The schedule (28.10)](chapters/28-building-the-waverider-the-factory.md#2810-the-schedule)
+    - [The quality system that runs through all of it (28.11)](chapters/28-building-the-waverider-the-factory.md#2811-the-quality-system-that-runs-through-all-of-it)
+    - [What is assumed (28.12)](chapters/28-building-the-waverider-the-factory.md#2812-what-is-assumed)
 
 ---
 
