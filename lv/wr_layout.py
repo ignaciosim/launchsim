@@ -288,43 +288,47 @@ def place(units, want, min_clear=0.010, gap=0.010):
 	return placed
 
 
-# Layout 2: the arrangement after the clashes of layout 1 (README 27.7). Design decisions:
-# - nose gear aft to x 1.45 (the first station deep enough to stow a 15 cm wheel), its 0.54 m leg folding aft
-#   along the centreline floor;
-# - main legs pivot inboard (|y| 0.19 m, the deepest corner that is clear of the propellant) and are canted out 15
-#   deg so the wheels still touch at |y| 0.30 m; they fold aft (deployment against the air load, at low speed);
-# - elevon actuators behind the main wells, under the hinge line; rudder actuators against the roof under the fins;
-# - everything else placed by place_one() as near as it fits to where it wants to be.
-NOSE_GEAR_X, MAIN_PIVOT = 1.45, (2.10, 0.19)
+# Layout 2: the arrangement after the clashes of layout 1 (README 27.6). Design decisions:
+# - SKIDS at all three points instead of wheels (as the X-15 had aft): a skid is a flat shoe on a strut and stows in a
+#   slot a few centimetres deep, where a 20 cm wheel needs a well the body only has aft of x = 2.5 m;
+# - nose skid: a 0.34 m strut at x 1.00 m folding aft flat into a bay on the centreline floor; on the ground the
+#   vehicle sits 5 deg nose-down;
+# - main skids aft at x 2.40 m: for the same 14.7 deg tail clearance the struts shrink from 0.37 to 0.23 m. They pivot
+#   inboard (|y| 0.19 m), canted so the shoes touch at |y| 0.30 m, and fold forward into slots in the floor (air
+#   load and gravity help them down);
+# - elevon actuators under the hinge line; rudder actuators against the roof under the fins;
+# - everything else placed by place_one() as near as it fits to where it wants to be, the heaviest first.
+SKID_X, MAIN_PIVOT = 1.00, (2.40, 0.19)
 
 FIXED_2 = (
-	_unit("nose gear well (leg 0.54 m folds aft, 15 cm wheel)", "nose gear", "box", (0.58, 0.10, 0.17), (NOSE_GEAR_X + 0.29, 0.0, 0.0), GE)
-	+ _unit("main gear well (leg 0.43 m folds aft)", "main gear", "box", (0.44, 0.09, 0.14), (MAIN_PIVOT[0] + 0.22, MAIN_PIVOT[1], 0.0), GE, mirror=True)
-	+ _unit("body-flap actuator", "flap actuators", "box", (0.16, 0.08, 0.06), (2.66, 0.11, 0.0), ME)
-	+ _unit("elevon actuator", "flap actuators", "box", (0.16, 0.07, 0.04), (2.68, 0.27, 0.0), ME, mirror=True)
+	_unit("nose skid bay (strut 0.34 m folds aft)", "nose gear", "box", (0.40, 0.07, 0.05), (SKID_X + 0.20, 0.0, 0.0), GE)
+	+ _unit("main skid slot (strut 0.23 m, shoe 0.30 m, folds forward)", "main gear", "box", (0.36, 0.07, 0.06), (MAIN_PIVOT[0] - 0.17, MAIN_PIVOT[1], 0.0), GE, mirror=True)
+	+ _unit("body-flap actuator", "flap actuators", "box", (0.16, 0.08, 0.06), (2.66, 0.13, 0.0), ME)
+	+ _unit("elevon actuator", "flap actuators", "box", (0.16, 0.07, 0.04), (2.68, 0.28, 0.0), ME, mirror=True)
 	+ _unit("rudder actuator", "rudder actuators", "box", (0.14, 0.07, 0.07), (2.62, 0.25, 0.0), ME, mirror=True)
 	+ _unit("orbital engine (150 N)", "engine", "capsule", (0.12, 0.30), (2.67, 0.0, 0.0), PR)
+	+ _unit("propellant tank (MMH and NTO, common bulkhead, 31 l)", "tanks", "capsule", (0.22, 0.89), (2.21, 0.0, -0.333), PR)
 )
 TANKS = {
-	"A: two tanks side by side, 0.18 x 0.65 m": [(dict(name="propellant tanks (MMH right, NTO left)", group="tanks", shape="capsule", size=(0.18, 0.65), colour=PR, pair=True), (2.10, 0.10, -0.45, (1.0, 0.3, 0.0)))],
-	"B: two tanks in tandem, 0.22 x 0.50 m": [(dict(name="MMH tank", group="tanks", shape="capsule", size=(0.22, 0.50), colour=PR), (2.00, 0.0, -0.45, (1.0, 0.0, 0.0))),
-	                                (dict(name="NTO tank", group="tanks", shape="capsule", size=(0.22, 0.50), colour=PR), (2.40, 0.0, -0.45, (1.0, 0.0, 0.0)))],
-	"C: one common-bulkhead tank, 0.26 x 0.70 m": [(dict(name="propellant tank (MMH and NTO, common bulkhead)", group="tanks", shape="capsule", size=(0.26, 0.70), colour=PR), (2.20, 0.0, -0.45, (1.0, 0.0, 0.0)))],
+	"A: two tanks side by side, 0.18 x 0.65 m": [(dict(name="propellant tanks (MMH right, NTO left)", group="tanks", shape="capsule", size=(0.18, 0.65), colour=PR, pair=True), (1.75, 0.10, -0.45, (1.0, 0.1, 0.0)))],
+	"B: two tanks in tandem, 0.22 x 0.50 m": [(dict(name="MMH tank", group="tanks", shape="capsule", size=(0.22, 0.50), colour=PR), (1.75, 0.0, -0.45, (1.0, 0.1, 0.0))),
+	                                (dict(name="NTO tank", group="tanks", shape="capsule", size=(0.22, 0.50), colour=PR), (1.75, 0.0, -0.45, (1.0, 0.1, 0.0)))],
+	"C: one common-bulkhead tank, 0.26 x 0.70 m": [(dict(name="propellant tank (MMH and NTO, common bulkhead)", group="tanks", shape="capsule", size=(0.26, 0.70), colour=PR), (1.75, 0.0, -0.45, (1.0, 0.1, 0.0)))],
 }
 TANK_CHOICE = "C: one common-bulkhead tank, 0.26 x 0.70 m"
 SEARCH_2 = [
-	(dict(name="hydrazine tanks (jets)", group="rcs", shape="capsule", size=(0.12, 0.28), colour=PR, pair=True), (2.30, 0.20, -0.45, (1.0, 0.3, 0.0))),
-	(dict(name="helium bottle", group="tanks", shape="sphere", size=0.16, colour=PR), (2.20, 0.0, -0.45, (1.0, 0.0, 0.0))),
-	(dict(name="battery", group="battery", shape="box", size=(0.36, 0.14, 0.08), colour=PW), (1.30, 0.0, -0.45, (1.0, 0.0, 0.0))),
-	(dict(name="IMU", group="avionics", shape="box", size=(0.12, 0.12, 0.09), colour=AV), (1.40, 0.0, -0.45, (1.0, 0.0, 0.0))),
-	(dict(name="flight computer A", group="avionics", shape="box", size=(0.20, 0.10, 0.05), colour=AV), (1.10, 0.0, -0.45, (1.0, 0.0, 0.0))),
-	(dict(name="flight computer B", group="avionics", shape="box", size=(0.20, 0.10, 0.05), colour=AV), (1.10, 0.0, -0.45, (1.0, 0.0, 0.0))),
-	(dict(name="radio and recorder", group="avionics", shape="box", size=(0.18, 0.10, 0.05), colour=AV), (1.10, 0.0, -0.45, (1.0, 0.0, 0.0))),
-	(dict(name="air-data and radar-altimeter electronics", group="avionics", shape="box", size=(0.15, 0.10, 0.05), colour=AV), (1.10, 0.0, -0.45, (1.0, 0.0, 0.0))),
+	(dict(name="battery", group="battery", shape="box", size=(0.36, 0.12, 0.08), colour=PW), (1.20, 0.0, -0.45, (1.0, 0.3, 0.0))),
+	(dict(name="flight computer A", group="avionics", shape="box", size=(0.20, 0.10, 0.05), colour=AV), (1.10, 0.0, -0.45, (1.0, 0.3, 0.0))),
+	(dict(name="flight computer B", group="avionics", shape="box", size=(0.20, 0.10, 0.05), colour=AV), (1.10, 0.0, -0.45, (1.0, 0.3, 0.0))),
+	(dict(name="IMU", group="avionics", shape="box", size=(0.12, 0.12, 0.09), colour=AV), (1.40, 0.0, -0.45, (1.0, 0.3, 0.0))),
+	(dict(name="radio and recorder", group="avionics", shape="box", size=(0.18, 0.10, 0.05), colour=AV), (1.10, 0.0, -0.45, (1.0, 0.3, 0.0))),
+	(dict(name="air-data and radar-altimeter electronics", group="avionics", shape="box", size=(0.15, 0.10, 0.05), colour=AV), (1.00, 0.0, -0.45, (1.0, 0.3, 0.0))),
+	(dict(name="power distribution unit", group="power", shape="box", size=(0.20, 0.12, 0.05), colour=PW), (1.20, 0.0, -0.45, (1.0, 0.3, 0.0))),
 	(dict(name="star trackers", group="avionics", shape="box", size=(0.08, 0.08, 0.10), colour=AV, pair=True, roof=True), (1.60, 0.07, -0.25, (1.0, 0.2, 0.0))),
-	(dict(name="power distribution unit", group="power", shape="box", size=(0.20, 0.12, 0.05), colour=PW), (1.30, 0.0, -0.45, (1.0, 0.0, 0.0))),
+	(dict(name="hydrazine tanks (jets)", group="rcs", shape="capsule", size=(0.12, 0.28), colour=PR, pair=True), (2.00, 0.10, -0.45, (1.0, 0.1, 0.0))),
+	(dict(name="helium bottle", group="tanks", shape="sphere", size=0.16, colour=PR), (2.00, 0.0, -0.45, (1.0, 0.1, 0.0))),
 ]
-PAYLOAD = dict(name="payload", group="payload", shape="box", size=(0.40, 0.20, 0.15), colour=PL)
+PAYLOAD = dict(name="payload canister", group="payload", shape="capsule", size=(0.14, 0.40), colour=PL)
 
 
 def _settle(units, min_clear=0.010):
@@ -346,15 +350,35 @@ def _settle(units, min_clear=0.010):
 	return out
 
 
-def layout_2(payload_x=None, tanks=None):
+def layout_2(tanks=None):
 	fixed = _settle([dict(u) for u in FIXED_2])
 	units = [dict(u, placed=True) for u in fixed]
-	search = TANKS[tanks or TANK_CHOICE] + SEARCH_2              # the tanks first: the largest units
+	order = ["payload canister", "battery", "hydrazine tanks (jets)", "helium bottle", "flight computer A",
+	         "flight computer B", "radio and recorder", "air-data and radar-altimeter electronics",
+	         "power distribution unit", "IMU", "star trackers"]  # the heaviest and largest first
+	byname = dict((d["name"], (d, w)) for d, w in [(PAYLOAD, (X_CG, 0.0, -0.45, (1.0, 0.3, 0.0)))] + SEARCH_2)
+	search = [byname[n] for n in order]
 	want = {d["name"]: w for d, w in search}
 	placed = _place_after(units, [d for d, _ in search], want)
 	units += placed
-	if payload_x is not None:
-		units += _place_after(units, [PAYLOAD], {"payload": (payload_x, 0.0, -0.45, (1.0, 0.0, 0.0))})
+	return units
+
+
+# Layout 2b: layout 2 with the orbital engine, its propellant tank and the helium in a service module jettisoned
+# before entry (as Space Rider's); the jets keep their hydrazine in blowdown tanks (no pressurant bottle)
+SERVICE_MODULE = ("orbital-engine tanks", "orbital-engine propellant", "orbital engine")
+
+
+def layout_2b():
+	fixed = _settle([dict(u) for u in FIXED_2 if u["group"] not in ("tanks", "engine")])
+	units = [dict(u, placed=True) for u in fixed]
+	order = ["payload", "battery", "hydrazine tanks (jets)", "flight computer A", "flight computer B",
+	         "radio and recorder", "air-data and radar-altimeter electronics", "power distribution unit", "IMU",
+	         "star trackers"]
+	pay = dict(PAYLOAD, name="payload", shape="box", size=(0.40, 0.20, 0.15))
+	byname = dict((d["name"], (d, w)) for d, w in [(pay, (X_CG, 0.0, -0.45, (1.0, 0.3, 0.0)))] + SEARCH_2)
+	search = [byname[n] for n in order]
+	units += _place_after(units, [d for d, _ in search], {d["name"]: w for d, w in search})
 	return units
 
 
@@ -366,52 +390,107 @@ def _place_after(fixed, units, want):
 	placed = list(fixed)
 	n0 = len(placed)
 	for u in units:
-		res = place_one(u, want[u["name"]], placed)
+		res = place_one(u, want[u["name"]], placed, dx_max=1.2)
 		placed += res
 	return placed[n0:]
 
 
-def place_one(u, w, placed, min_clear=0.010, gap=0.010):
+def place_one(u, w, placed, min_clear=0.010, gap=0.010, dx_max=0.80):
+	"""the free position nearest to w = (x, y, z, (wx, wy, wz)) for unit u: x within dx_max, y across the width (pairs:
+	right side, mirrored), against the floor or the roof, min_clear inside the IML and gap to the placed units"""
 	wx, wy, wz, wgt = w
+	g = _grid()
 	best = None
-	ys = [wy] if wgt[1] == 0 else np.arange(0.0, 0.30, 0.01)
-	for dx in np.arange(-0.80, 0.801, 0.01):
+	P00 = surface_points(dict(u, at=(0.0, 0.0, 0.0)), 8)
+	ys = np.arange(0.0, 0.30, 0.01) if u.get("pair") else np.arange(-0.28, 0.281, 0.01)
+	for dx in np.arange(-dx_max, dx_max + 1e-9, 0.01):
 		for y in ys:
-			cand = dict(u, at=(wx + dx, float(y), 0.0))
-			P0 = surface_points(cand, 8)
-			fl = floor_under(P0)
-			if np.isnan(fl).any():
+			cost0 = wgt[0] * abs(dx) + wgt[1] * abs(y - wy)
+			if best is not None and cost0 >= best[0]:
 				continue
-			if u.get("roof"):
-				g = _grid()
-				i = np.clip(np.round((P0[:, 0] - g["xs"][0]) / 0.01).astype(int), 0, len(g["xs"]) - 1)
-				j = np.clip(np.round((P0[:, 1] - GY[0]) / 0.002).astype(int), 0, len(GY) - 1)
-				zz = g["ZU"][i, j] - P0[:, 2]
-				if np.isnan(zz).any():
-					continue
-				z = float(zz.min()) - min_clear - 1e-3
-			else:
-				z = float((fl - P0[:, 2]).max()) + min_clear + 1e-3
-			cand["at"] = (wx + dx, float(y), z)
-			if clearance(P0 + np.array([0.0, 0.0, z])).min() < min_clear - 1e-3:
+			P0 = P00 + np.array([wx + dx, y, 0.0])
+			i = np.clip(np.round((P0[:, 0] - g["xs"][0]) / 0.01).astype(int), 0, len(g["xs"]) - 1)
+			j = np.clip(np.round((P0[:, 1] - GY[0]) / 0.002).astype(int), 0, len(GY) - 1)
+			zl, zu = g["ZL"][i, j] - P0[:, 2], g["ZU"][i, j] - P0[:, 2]
+			if np.isnan(zl).any() or (P0[:, 0] > V.LENGTH - T_BASE).any():
 				continue
-			if any(clash(cand, v, gap) for v in placed):
-				continue
-			if u.get("pair"):
-				if y < (0.5 * u["size"][1] if u["shape"] == "box" else 0.5 * u["size"][0]) + 0.5 * gap:
+			for z in ((float(zu.min()) - min_clear - 1e-3,) if u.get("roof") else (float(zl.max()) + min_clear + 1e-3, float(zu.min()) - min_clear - 1e-3)):
+				cand = dict(u, at=(wx + dx, float(y), z))
+				if clearance(P0 + np.array([0.0, 0.0, z])).min() < min_clear - 1e-3:
 					continue
-				mir = dict(cand, at=(wx + dx, -float(y), z))
-				if any(clash(mir, v, gap) for v in placed):
+				if any(clash(cand, v, gap) for v in placed):
 					continue
-			cost = wgt[0] * abs(dx) + wgt[1] * abs(y - wy) + wgt[2] * abs(z - wz)
-			if best is None or cost < best[0]:
-				best = (cost, cand)
+				if u.get("pair"):
+					half = 0.5 * u["size"][1] if u["shape"] == "box" else 0.5 * (u["size"] if u["shape"] == "sphere" else u["size"][0])
+					if y < half + 0.5 * gap:
+						continue
+					if any(clash(dict(cand, at=(wx + dx, -float(y), z)), v, gap) for v in placed):
+						continue
+				best = (cost0, cand)
+				break
 	if best is None:
 		return [dict(u, placed=False, at=(wx, wy, wz))]
 	c = dict(best[1], placed=True)
 	if c.get("pair"):
 		return [dict(c, name=c["name"] + " (right)"), dict(c, name=c["name"] + " (left)", at=(c["at"][0], -c["at"][1], c["at"][2]))]
 	return [c]
+
+
+# ------------------------------------------------------------------------------------------ mass properties
+# which mass-budget lines (lv/wr_vehicle.py mass_budget, by the start of their name) each group of units carries
+GROUP_LINES = {
+	"avionics": ("avionics",), "battery": ("battery",), "power": ("power distribution",),
+	"tanks": ("orbital-engine tanks", "orbital-engine propellant"), "rcs": ("reaction control", "RCS propellant"),
+	"engine": ("orbital engine",), "flap actuators": ("elevon and body-flap",), "rudder actuators": ("rudder actuators",),
+	"nose gear": ("nose gear",), "main gear": ("main gear",), "payload": ("payload",),
+}
+BALLAST_X = 0.77                       # the centroid of 1 l of tungsten packed into the nose (the inside starts at 0.49)
+
+
+def unit_volume(u):
+	if u["shape"] == "box":
+		return float(np.prod(u["size"]))
+	if u["shape"] == "sphere":
+		return math.pi * u["size"] ** 3 / 6
+	d, ln = u["size"]
+	return math.pi * d * d / 4 * (ln - d) + math.pi * d ** 3 / 6
+
+
+def layout_mass(units, x_target=None, exclude=()):
+	"""the CG with the budget's inside items moved to the units (each group's mass shared by volume), and the
+	tungsten at BALLAST_X that brings the CG back to x_target (the budget's CG when None)"""
+	mb = [row for row in V.mass_budget() if not any(row[0].startswith(e) for e in exclude)]
+	cen = lambda P, w: (P * w[:, None]).sum(0) / w.sum()
+	tot = sum(m for _, m, _, _, _ in mb)
+	x0 = sum(m * cen(P, w) for _, m, P, w, _ in mb) / tot
+	x_target = x0[0] if x_target is None else x_target
+	used, items = set(), []
+	for grp, starts in GROUP_LINES.items():
+		us = [u for u in units if u["group"] == grp]
+		lines = [(n, m) for n, m, _, _, _ in mb if any(n.startswith(st) for st in starts)]
+		if not us or not lines:
+			continue
+		used.update(n for n, _ in lines)
+		m = sum(mm for _, mm in lines)
+		vol = np.array([unit_volume(u) for u in us])
+		for u, f in zip(us, vol / vol.sum()):
+			items.append((u["name"], m * f, np.asarray(u["at"], float)))
+	for n, m, P, w, _ in mb:
+		if n not in used and m > 0:
+			items.append((n, m, cen(P, w)))
+	M = sum(m for _, m, _ in items)
+	cg = sum(m * c for _, m, c in items) / M
+	ballast = max(0.0, M * (cg[0] - x_target) / (x_target - BALLAST_X))
+	# at the same entry mass: the ballast comes out of the payload (B at BALLAST_X, payload P - B where it sits)
+	pl = [(m, c) for n, m, c in items if n.startswith("payload")]
+	P = sum(m for m, _ in pl)
+	if P > 0:
+		xp = sum(m * c[0] for m, c in pl) / P
+		b_trade = max(0.0, M * (cg[0] - x_target) / (xp - BALLAST_X))
+	else:
+		b_trade = float("nan")
+	return {"cg": cg, "mass": M, "ballast": ballast, "ballast_from_payload": b_trade, "payload": P,
+	        "x_target": x_target, "budget_cg": x0, "items": items}
 
 
 # ------------------------------------------------------------------------------------------ meshes and figures

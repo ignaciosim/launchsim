@@ -215,11 +215,45 @@ to 1.77 m where it balances, and the propellant tanks move to the new CG so the 
   still there, smaller.
 - **Directional stability is lower** at entry (Cnβ,dyn +0.0067 against +0.0093) but still clearly positive.
 
-**Re-flying chapters 22 to 26.** Everything downstream regenerates from the vehicle model. The first results: the
-landing flies unchanged (touchdown 432 m past the threshold at 1.37 m/s, stop at 1005 m), and chapter 24's campaign
-repeats its pattern, 18 of 20 cases landing, with the same two slow-actuator cases (30°/s and 20°/s) departing as the
-linear analysis predicts. TAEM, the entry and the chapter 22 comparison are being re-flown; the chapters' numbers
-will be updated with them.
+**How it sits in the fairing.** The length was not chosen; it came out of the fit. The search (step 18) grows each
+candidate shape until it touches the fairing's usable volume, with the vehicle nose-up on the launcher's axis and its
+base on the payload adapter at station 3.10 m. The fairing is 1.2 m in diameter with a 1.5 m elliptical nose; 7 cm of
+wall and acoustic blankets leave a usable radius of 0.53 m.
+
+![The waverider in the fairing](../docs/wr_cad_fairing.png)
+
+*The fold-free waverider in the fairing (`lv/wr_cad.py`, from the solid). (a) The vehicle inside the fairing's outer
+surface. (b) The vehicle's largest radius at each station against the usable radius: the shape touches it at two
+places, the nose (6 mm) and the body's tips at the base (4 mm). The fins have 76 mm and do not need to fold. (c) The
+view along the axis.*
+
+Two things set the size, and they pull against each other:
+
+- **The nose.** The cross-section is centred on the launcher's axis, so the nose, at the top of the flat upper
+  surface, sits 0.26 m off the axis. That puts it where the fairing's nose is still narrow: a longer vehicle pushes
+  the nose forward into a thinner part of the ogive.
+- **The base.** The tips of the base, 1.0 m apart, reach almost the full usable radius. A wider shape would not fit
+  however short it was.
+
+Both margins are millimetres, as the search intended. A real design would keep more, for the vehicle's motion on
+its separation springs and in the launch vibration, for the fairing's own deflection, and for manufacturing
+tolerances. It would also make the fit against a dynamic envelope rather than the static one. Each 10 mm of margin
+costs about 2 % of the length, which is about 6 % of the volume.
+
+**Re-flying chapters 22 to 26.** Everything downstream regenerates from the vehicle model.
+
+- **Landing (24).** It flies unchanged: touchdown 432 m past the threshold at 1.37 m/s, stop at 1005 m. The campaign
+  repeats its pattern: 18 of 20 cases land, and the same two slow-actuator cases (30°/s and 20°/s) depart, as the
+  linear analysis predicts.
+- **TAEM (25).** One retune. The "pitching moment −0.005" case departed in pitch at Mach 2.5. The floor on the
+  elevon power that the pitch gains are scheduled with (25.2) went from 0.15 to 0.20 rad/s² per degree, which trades
+  a little bandwidth (crossover 11.9 instead of 15.1 rad/s at Mach 2.5, phase margin 57°) for actuator rate. Every
+  case then lands except "30 km too far, MEP disabled", which is meant to fail. "30 km too far" reaches the hand-over
+  250 m low and lands hard (5.1 m/s): the new vehicle's energy reach ends near 30 km.
+- **Entry (26).** It flies unretuned from orbit to a stop on the runway: 11,914 km from the entry interface, peak
+  nose heating 155 W/cm², peak load 1.79 g, seven bank reversals, the TAEM interface 3.6 km long, touchdown 433 m
+  past the threshold at 1.37 m/s. All 20 cases of the campaign land.
+- **The chapter 22 comparison and the chapters' own numbers** are still to be updated.
 
 ### 27.5 Opening the model in FreeCAD
 
@@ -399,13 +433,89 @@ opposes the velocity of the contact point. That makes the ground run a different
   is the sliding vehicle directionally stable, and how far off the centreline does it stop? That is for step 5, when
   the skids go into the JSBSim model.
 
-**Next: layout 2.** The units are now being packed around the skids. The propellant goes in one common-bulkhead tank
-on the centreline in the deep aft volume (Ø 0.28 × 0.62 m, 32 litres, ending just ahead of the engine), and the rest
-is placed around it. That arrangement, its interference checks, and the CG and nose ballast compared with the
-budget's will be added here.
+**Layout 2: packing around the skids.** With wheels out of the way, the units were placed again. Fixed first:
+
+- the gear slots;
+- the actuators under the hinge lines and the fins;
+- the engine at the base;
+- the propellant.
+
+The propellant needs the deepest volume there is. A search over tank diameters at a constant 31 litres found only one
+shape that fits: **one common-bulkhead tank of Ø 0.22 × 0.89 m** (MMH ahead of the bulkhead, NTO behind it), riding
+against the roof on the centreline from x 1.77 to 2.65 m, over the engine. Thicker tanks (0.24 m and up) stick out of
+the inside anywhere they are put. Then a placement search (`place_one()` in `lv/wr_layout.py`) put each remaining
+unit at the free position nearest to where it wants to be: against the floor or the roof, with 10 mm of clearance
+to the inner mould line and 10 mm to its neighbours. The heaviest units were placed first, because they matter most
+for the CG.
+
+It does not close. The tank leaves only small pockets:
+
+- 5–6 litres ahead of it;
+- about 2 litres on each side;
+- a 5–9 cm gap underneath;
+- a few corners aft.
+
+The nose-skid bay takes the only space ahead of x = 1.4 m. The payload, the battery and four of the avionics boxes
+found no place in any order tried.
+
+![Layout 2](../docs/wr_layout_skids.png)
+
+*Layout 2: skids, and the orbital propulsion on board. The common-bulkhead tank (orange, long) rides over the engine.
+The units that found no place are not drawn: the payload, the battery and four avionics boxes.*
+
+**Layout 2b: the propulsion in a service module.** The service module is the option weighed before (it takes the
+engine, the tank and the helium away before entry, and the jets keep a small blowdown hydrazine supply). Without
+them, **everything fits**: the payload goes on the centreline at x ≈ 1.8–2.2 m, the battery aft at 2.37 m, and the
+avionics behind the skid bay.
+
+![Layout 2b](../docs/wr_layout_module.png)
+
+*Layout 2b: skids, the orbital propulsion left behind in a service module. Every unit fits.*
+
+![Layout 2b in sections](../docs/wr_layout_module_sections.png)
+
+*Layout 2b in cross-sections and from above; all outlines are blue (fit).*
+
+**But the CG is worse.** Layout 2b's CG is at **68.6 %** of the length. Getting back to 61.5 % would take 36 kg of
+tungsten, more than the whole payload. Even with the propulsion on board (layout 2, with the units that did fit) the
+CG was already at 65–67 %. The reason is not in the packing; it is in the shape:
+
+- **The mass the shape fixes is already aft.** Structure, thermal protection and margin are 92 kg, 44 % of the
+  vehicle, and their centroid is at **62.5 %**. That is behind the 61.5 % target before any equipment is installed.
+- **To balance them, the 118 kg of equipment would need its centroid at x = 1.73 m.** Nothing fits ahead of
+  x ≈ 1.4 m, and the deep volume is aft of 2.0 m. The layouts put the equipment centroid near 1.95–2.1 m.
+- **Ballast is no cheap fix.** The inside starts at x = 0.49 m and the first 40 cm of it hold about 2 litres. Twenty
+  kilograms of tungsten (1 litre) fill the nose to x ≈ 0.86 m with their centroid at 0.77 m, not at the 0.40 m the
+  budget assumed. The lever arm to the CG shrinks from 1.35 to 0.98 m, so about 40 % more ballast is needed.
+
+The mass budget of 23.4 balanced the vehicle by putting the avionics and the battery at x 0.85–1.05 m. The solid
+model says there is no room for them there. That is the mass budget's central assumption failing, which is exactly
+what this step is for.
+
+**What a CG further aft means for control.** The 61.5 % target is not arbitrary (27.4). It trims the elevons near
+−10° at entry, and it keeps the vehicle statically stable hypersonically (the neutral point is at 63 %). What happens
+if the CG goes where the equipment puts it (`trim_elevon` and `static_derivs` in `lv/wr_vehicle.py`):
+
+| CG | Entry trim (Mach 15, α 25°) | Cmα at Mach 15, per degree | Cmα at Mach 0.3, α 8°, per degree |
+|---|---|---|---|
+| 61.5 % (the target) | elevons −9.8°, body flap −15° | −0.0003 (stable) | +0.0008 (unstable) |
+| 63 % | elevons +0.9°, body flap −15° | 0.0000 (neutral) | +0.0013 |
+| 65 % | elevons +13.3°, body flap −15° | +0.0013 (unstable) | +0.0020 |
+| 67 % | elevons +14.6°, body flap +15° | +0.0023 (unstable) | +0.0027 |
+| 68.5 % (layout 2b) | no trim within the surfaces' travel | | |
+
+Aft of 63 % the vehicle is **statically unstable in pitch at every speed**, hypersonic included. Up to about 67 % it
+can still be trimmed, using the body flap, but the elevons sit at +13 to +15° and leave less travel for control in
+the nose-down direction. Subsonically the instability roughly triples between 61.5 % and 67 %. The divergence time
+shrinks as the square root of that, back to the 0.13–0.15 s of chapter 24's first airframe. The flight software would
+have to stabilise pitch during the entry as well, where today it only shapes the response of a stable airframe.
+
+**Where step 2 stands.** Skids solved the stowage. The CG did not close. The choice that remains is between
+ballast (most of the payload), a CG aft with active stabilisation through the whole flight, or a shape whose volume
+sits further forward (a new design search with the CG as a constraint, back to chapter 22).
 
 ```
-python3 lv/wr_layout.py                                       # the IML, layout 1, the checks and the figures of 27.6
+python3 lv/wr_layout.py                                       # the IML, layout 1, the checks and the first figures of 27.6
 ```
 
 ### 27.7 What comes next

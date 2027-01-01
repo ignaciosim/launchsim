@@ -517,6 +517,115 @@ def plot_redesign(path):
 	plt.close(fig)
 
 
+# ------------------------------------------------------------------------------------------ the fairing
+F_R_OUT, F_NOSE, F_WALL = 0.60, 1.5, 0.07          # lv/waverider.py fits_fairing(): outer radius, nose length, wall [m]
+
+
+def fairing_radius(xf, wall=F_WALL):
+	"""the fairing's radius at station xf from its tip [m]: elliptical nose, then cylinder; minus wall for the usable"""
+	xf = np.asarray(xf, float)
+	return np.where(xf < F_NOSE, F_R_OUT * np.sqrt(np.clip(1 - (1 - xf / F_NOSE) ** 2, 0, 1)), F_R_OUT) - wall
+
+
+def plot_fairing(parts, path):
+	"""the vehicle nose-up in the launcher's fairing: 3D, radial profile, and the view along the axis"""
+	import matplotlib
+	matplotlib.use("Agg")
+	import matplotlib.pyplot as plt
+	from matplotlib.collections import PolyCollection
+	import cad_render as R
+	meshes = {n: tessellate(s) for n, s in parts.items()}
+	allP = np.concatenate([P for P, _ in meshes.values()])
+	B = np.concatenate([V.WR.up.reshape(-1, 3), V.WR.lo.reshape(-1, 3)])
+	zc = 0.5 * (B[:, 2].max() + B[:, 2].min())               # the cross-section centred on the launcher's axis
+	dx = W.BASE_STATION - V.LENGTH                             # station from the fairing tip = x + dx
+	tr = lambda P: np.stack([P[:, 0] + dx, P[:, 1], P[:, 2] - zc], 1)
+	# 3D: the parts, and the fairing as lines (outer surface rings and meridians, the adapter plane)
+	m = [(tr(P), T, COLOURS.get(n, (0.7, 0.7, 0.7)), 1.0) for n, (P, T) in meshes.items()]
+	xs = np.linspace(0.0, 3.2, 120)
+	lines = []
+	for k in range(12):
+		ph = 2 * math.pi * k / 12
+		r = fairing_radius(xs, 0.0)
+		lines.append((np.stack([xs, r * np.cos(ph), r * np.sin(ph)], 1), (0.55, 0.58, 0.64), 1.0))
+	ph = np.linspace(0, 2 * math.pi, 73)
+	for xr in (0.3, 0.6, 0.9, 1.2, 1.5, 2.0, 2.5, 3.1, 3.2):
+		r = float(fairing_radius(xr, 0.0))
+		lines.append((np.stack([np.full_like(ph, xr), r * np.cos(ph), r * np.sin(ph)], 1),
+		              (0.2, 0.2, 0.25) if xr >= 3.1 else (0.55, 0.58, 0.64), 1.6 if xr >= 3.1 else 1.0))
+	img = R.crop(R.render_view(m, ((-0.35, -1.0, 0.45), (0, 0, 1)), size=(1100, 560), lines=lines))
+	# the profile: the vehicle's largest radius at each station, body and fins
+	fig = plt.figure(figsize=(13.0, 9.6))
+	gs = fig.add_gridspec(2, 2, height_ratios=[1.0, 1.05], width_ratios=[1.5, 1.0])
+	ax = fig.add_subplot(gs[0, :])
+	ax.imshow(img)
+	ax.axis("off")
+	ax.set_title("(a) The vehicle in the fairing (grey lines: the fairing's outer surface; black rings: the end of the "
+	             "payload volume at 3.1 m and the adapter at 3.2 m). Flight direction: left", fontsize=10)
+	ax = fig.add_subplot(gs[1, 0])
+	xf = np.linspace(0.0, 3.25, 400)
+	ax.fill_between(xf, fairing_radius(xf), fairing_radius(xf, 0.0), color=(0.75, 0.77, 0.82), label="fairing wall and acoustic blankets (7 cm)")
+	ax.plot(xf, fairing_radius(xf), color="k", lw=1.2, label="usable radius")
+	worst = {}
+	# the body: its largest radius at each station, from the station curves (exact, not the mesh)
+	xb = np.linspace(0.004, V.LENGTH, 300)
+	rb = []
+	for x in xb:
+		U, L = section_points(x, 61)
+		Q = np.concatenate([U, L])
+		rb.append(np.hypot(Q[:, 1], Q[:, 2] - zc).max())
+	rb = np.array(rb)
+	ax.plot(xb + dx, rb, color=(0.30, 0.45, 0.70), lw=1.8, label="the body's largest radius at each station")
+	cb = fairing_radius(xb + dx) - rb
+	kn = int(np.argmin(np.where(xb < 0.5 * V.LENGTH, cb, np.inf)))
+	worst["the nose"] = (float(cb[kn]), float(xb[kn] + dx), float(rb[kn]))
+	kb = int(np.argmin(np.where(xb > 0.8 * V.LENGTH, cb, np.inf)))
+	worst["the body's tips at the base"] = (float(cb[kb]), float(xb[kb] + dx), float(rb[kb]))
+	# the fins: their mesh points
+	Pf = tr(np.concatenate([meshes[n][0] for n in meshes if n.startswith("ru")]))
+	F = np.array([np.asarray(q, float) for sd in (1, -1) for part in V.fin_geometry(sd) for q in part])
+	Pf = np.concatenate([Pf, tr(F)])
+	rf = np.hypot(Pf[:, 1], Pf[:, 2])
+	ax.scatter(Pf[:, 0], rf, s=4, color=(0.25, 0.60, 0.30), label="the fins and rudders (points of the solid)")
+	cf = fairing_radius(Pf[:, 0]) - rf
+	kf = int(np.argmin(cf))
+	worst["the fins"] = (float(cf[kf]), float(Pf[kf, 0]), float(rf[kf]))
+	offs = {"the nose": (0.25, -0.13), "the body's tips at the base": (-0.75, 0.05), "the fins": (-0.70, -0.12)}
+	for grp, (c, x, r) in worst.items():
+		ox, oy = offs[grp]
+		ax.annotate("%s: %.0f mm" % (grp, 1000 * c), (x, r), xytext=(x + ox, r + oy), fontsize=8.5,
+		            arrowprops=dict(arrowstyle="->", lw=0.8))
+	ax.axvline(W.BASE_STATION, color="0.3", ls="--", lw=0.8)
+	ax.text(W.BASE_STATION - 0.02, 0.10, "base at 3.10 m", rotation=90, ha="right", fontsize=8)
+	ax.set_xlim(0, 3.3)
+	ax.set_ylim(0, 0.65)
+	ax.set_xlabel("station from the fairing's tip [m]")
+	ax.set_ylabel("radius from the launcher's axis [m]")
+	ax.legend(fontsize=8, loc="lower center", bbox_to_anchor=(0.45, 0.0))
+	ax.set_title("(b) Radial profile, and the clearance to the usable radius at the tight spots", fontsize=10)
+	ax = fig.add_subplot(gs[1, 1])
+	ph = np.linspace(0, 2 * math.pi, 200)
+	ax.fill(F_R_OUT * np.cos(ph), F_R_OUT * np.sin(ph), color=(0.75, 0.77, 0.82))
+	ru = F_R_OUT - F_WALL
+	ax.fill(ru * np.cos(ph), ru * np.sin(ph), color="white")
+	ax.plot(ru * np.cos(ph), ru * np.sin(ph), color="k", lw=1.0)
+	for n, (P, T) in meshes.items():
+		Q = tr(P)
+		polys = Q[T][:, :, 1:]
+		ax.add_collection(PolyCollection(polys, facecolors=[COLOURS.get(n, (0.7, 0.7, 0.7))], edgecolors="none", alpha=0.9))
+	ax.set_aspect("equal")
+	ax.set_xlim(-0.65, 0.65)
+	ax.set_ylim(-0.65, 0.65)
+	ax.set_xlabel("y [m]")
+	ax.set_ylabel("z [m] (from the launcher's axis)")
+	ax.set_title("(c) Looking forward along the axis: the usable\ncircle (r = %.2f m) and the vehicle's silhouette" % ru, fontsize=10)
+	fig.suptitle("The waverider in the launcher's fairing (Ø %.1f m, nose up, base on the adapter at 3.1 m)" % (2 * F_R_OUT), fontsize=12)
+	fig.tight_layout()
+	fig.savefig(path, dpi=110)
+	plt.close(fig)
+	return worst
+
+
 def main():
 	ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 	ap.add_argument("--no-render", action="store_true")
@@ -534,6 +643,10 @@ def main():
 		print(os.path.relpath(png, ROOT))
 		png = os.path.join(ROOT, "docs", "wr_cad_steps.png")
 		render_process(body, parts, png)
+		print(os.path.relpath(png, ROOT))
+		png = os.path.join(ROOT, "docs", "wr_cad_fairing.png")
+		for grp, (cl, x, r) in plot_fairing(parts, png).items():
+			print("fairing: %s clears the usable radius by %.0f mm (closest at station %.2f m, r %.3f m)" % (grp, 1000 * cl, x, r))
 		print(os.path.relpath(png, ROOT))
 		png = os.path.join(ROOT, "docs", "wr_cad_redesign.png")
 		plot_redesign(png)
