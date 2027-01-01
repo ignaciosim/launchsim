@@ -151,7 +151,7 @@ the 200 x 500 km transfer orbit, coasts, and circularizes with the kick stage (g
     - [What the first solid model found (27.3)](chapters/27-from-sketch-to-solid-the-waveriders.md#273-what-the-first-solid-model-found)
     - [The redesign: a waverider without the fold (27.4)](chapters/27-from-sketch-to-solid-the-waveriders.md#274-the-redesign-a-waverider-without-the-fold)
     - [Opening the model in FreeCAD (27.5)](chapters/27-from-sketch-to-solid-the-waveriders.md#275-opening-the-model-in-freecad)
-    - [Step 2: what goes inside, first look (27.6)](chapters/27-from-sketch-to-solid-the-waveriders.md#276-step-2-what-goes-inside-first-look)
+    - [Step 2: what goes inside (27.6)](chapters/27-from-sketch-to-solid-the-waveriders.md#276-step-2-what-goes-inside)
     - [What comes next (27.7)](chapters/27-from-sketch-to-solid-the-waveriders.md#277-what-comes-next)
 
 ---

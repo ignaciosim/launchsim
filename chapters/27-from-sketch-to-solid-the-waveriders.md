@@ -266,7 +266,7 @@ there and open the file in FreeCAD (File → Open). Things worth doing with it:
 - **Measure** the depth at the avionics bay (x = 850 mm: 148.6 mm) or the elevon's outer end.
 - Hide `body` to see the flaps as the slabs of lower skin they are.
 
-### 27.6 Step 2: what goes inside (first look)
+### 27.6 Step 2: what goes inside
 
 Step 1 gave the outside. Step 2 asks whether the equipment in the mass budget (23.4) actually fits inside. It does
 this in two parts: first the **inner mould line** (IML), then the **arrangement** of the units inside it. Step 2 is still
@@ -510,12 +510,114 @@ the nose-down direction. Subsonically the instability roughly triples between 61
 shrinks as the square root of that, back to the 0.13–0.15 s of chapter 24's first airframe. The flight software would
 have to stabilise pitch during the entry as well, where today it only shapes the response of a stable airframe.
 
-**Where step 2 stands.** Skids solved the stowage. The CG did not close. The choice that remains is between
-ballast (most of the payload), a CG aft with active stabilisation through the whole flight, or a shape whose volume
-sits further forward (a new design search with the CG as a constraint, back to chapter 22).
+**The decision: a CG further aft, stabilised actively.** Of the three ways out, ballast would have spent the
+payload on tungsten, and a new shape search would have reopened chapters 22 to 27. The choice was to let the CG go
+where the equipment puts it and let the flight software stabilise pitch through the whole flight. For this sandbox
+that is also the most instructive: an airframe unstable at every speed, the flight-control problem the 61.5 % CG was
+chosen to avoid. It set a target band of **64–66 %**, where the surfaces still trim the vehicle with travel to spare (66 %: body
+flap at 0°).
+
+**Layout 3: the propulsion on board, the units reshaped.** The first try kept everything on board and reshaped
+what did not fit:
+
+- the battery as two half-packs;
+- the jets' hydrazine as two spheres;
+- the payload as the largest canister that still fitted, placed last;
+- the placer now allowed to turn each box into any of its orientations.
+
+It still did not close. Not even a 2-litre canister found a place, and neither did the hydrazine, the radio or the
+helium bottle. The units that did fit put the CG at **69.4 %**, aft of where the surfaces can trim the vehicle at
+all. The 31-litre propellant tank was taking the whole deep centreline.
+
+**What is the payload for, anyway?** The question led back to the start. The payload was never a designed item. In
+chapter 13 it was "what is left: a small experiment or a returned sample", 32 kg out of the 210 kg the launcher
+lifts. In chapter 23 `mass_budget()` solved for it: whatever mass made the total 210 kg, wherever it balanced the CG.
+The 40 × 20 × 15 cm box of layout 1 was an assumption of this step. For a civil product-return mission (material
+made in microgravity, biological samples) the payload is a thermally controlled canister of a few litres. So it is a
+free parameter, and it can be small. But shrinking it did not rescue layout 3: the propellant was the problem.
+
+**Is the propellant load right?** The 28.5 kg of MMH/NTO came from the kick stage the spaceplane replaced, not from a
+requirement. It gives 458 m/s at Isp 320 s. The mission needs about 170 m/s: 57 m/s to circularise after separation
+and about 110 m/s for the deorbit burn (chapter 13's budget). More than half the tank was reserve without a defined
+use. Three questions narrowed it down:
+
+- **Can drag replace the deorbit burn?** Physically yes, and attitude gives a real lever: flat-on, the vehicle has
+  about six times the drag it has edge-on. But decay from 400 km takes months or more. The final revolutions depend
+  on an atmospheric density uncertain by tens of percent, so the entry cannot be aimed at one runway pass days
+  ahead. And an untimed entry of an intact vehicle with toxic propellant on board is not acceptable. The burn stays.
+  Drag modulation is kept in mind as a backup, if the engine fails, and as a later study.
+- **Can the jets do the burns instead of the engine?** They could, with aft-facing thrusters added, but hydrazine's
+  lower Isp (220 s against 320 s) makes the propellant bigger, not smaller. It would take about 22 kg in about
+  27 litres, against about 12 kg in about 12 litres with the engine. The engine stays.
+- **A suborbital launch** would remove the orbital propulsion altogether. It was set aside because the mission
+  returns products made in orbit, which needs days to weeks there.
+
+**Direct insertion by the launcher.** Since the launcher is part of the sandbox, it can place the vehicle in its
+final orbit, as a second stage does without a kick stage. Then the vehicle needs only its deorbit burn. Flown with
+`lv/fly.py --peri 0 --incl 45 --payload 200`:
+
+| Target orbit (45°) | Result | Stage-2 propellant left (10 kg is its reserve) |
+|---|---|---|
+| 400 km | Out of reach: stage 2 runs dry on a suborbital arc | — |
+| 300 km | 299.6 × 302.6 km | 16.9 kg |
+| 250 km | 249.3 × 250.8 km | 55.6 kg |
+
+The flights are conservative: the model still carries the old kick stage's mass, which the spaceplane replaces. The
+vehicle's orbit moves from 400 to **300 km**. That also shortens its natural decay, a safety gain if it fails in orbit.
+
+**Sizing the deorbit propellant.** The burn chapter 26 flew was 115 m/s; with 20 % reserve, 138 m/s. At Isp 320 s
+and mixture ratio 1.65, for the final entry mass of 181 kg that is **8.2 kg of MMH/NTO, 7.0 litres**. It goes in one
+common-bulkhead tank of Ø 0.17 × 0.42 m (8.3 litres, with 10 % ullage), against 31 litres before. The pressurant
+bottle shrinks to Ø 0.12 m, and the tanks' dry mass to an ASSUMED 2.5 kg.
+
+**Layout 4: it closes.** With the small tank placed first and the payload canister next, the placer found room for
+every unit. The payload took the largest canister that left room for the rest. Bigger ones (13.6, 11.2, 9.2 l) each
+pushed out the power distribution unit or the air-data electronics. The result is a **7.4 l canister**
+(Ø 0.16 × 0.42 m) on the centreline at x = 2.16 m. At an ASSUMED 2 kg per litre of packed product and container,
+that is about 15 kg.
+
+**The ballast.** Without ballast, layout 4's CG at entry is at **70.2 %**. The vehicle is lighter, and the heavy
+propellant that sat near the middle is gone, so the aft equipment and the fixed structure weigh more in the
+balance. Bringing it to 66 % takes **17.6 kg of tungsten**. No box fits ahead of x = 1.0 m, where the inside is a
+lens 2 to 9 cm deep, so the ballast is a casting machined to the inner mould line, filling the nose from its start
+at 0.49 m to about 0.85 m (0.91 litres, centroid at x ≈ 0.75 m). Tungsten alloy is the usual choice for a trim mass
+where space is short, because it is more than twice as dense as steel.
+
+![Layout 4](../docs/wr_layout_final.png)
+
+*Layout 4: skids; the deorbit propellant tank (orange, long, at the front of the stack); the payload canister
+(purple); battery half-packs (yellow); the jets' hydrazine spheres and the helium bottle (orange); avionics (blue);
+the gear slots and actuators (dark and grey); and the tungsten casting in the nose (dark, far left).*
+
+![Layout 4 in sections](../docs/wr_layout_final_sections.png)
+
+*Layout 4 in cross-sections and from above.*
+
+**The design that goes forward:**
+
+| | Step 18 vehicle (mass budget, 23.4) | Layout 4 |
+|---|---|---|
+| Orbit | 400 km, the spaceplane circularises itself | 300 km, inserted directly by the launcher |
+| Orbital propellant | 28.5 kg MMH/NTO (458 m/s) | 8.2 kg (138 m/s: the deorbit burn + 20 %) |
+| Landing gear | wheels (nose x 0.85 m, mains x 2.10 m) | skids (nose x 1.00 m, mains x 2.40 m) |
+| Payload | 30.1 kg, no defined volume | 7.4 l canister, about 15 kg |
+| Nose ballast | none | 17.6 kg of tungsten |
+| Mass at launch / at entry | 210 / 183.5 kg | 189 / 181 kg |
+| CG at entry | 61.5 % | 66 % |
+| Pitch, about the CG | stable hypersonically, slightly unstable subsonically | unstable at every speed: Cmα +0.0016/deg at Mach 15, +0.0024/deg at Mach 0.3 |
+| Entry trim (Mach 15, α 25°) | elevons −9.8°, body flap −15° | elevons +14.3°, body flap 0° |
+
+The vehicle carries more tungsten than payload. That is the honest price of this shape: a waverider sized for L/D
+inside a fairing has its volume at the back, where a cargo carrier cannot use it. The sandbox keeps the result
+because the control problem it creates is the interesting one.
+
+**What changes downstream.** The vehicle model (`lv/wr_vehicle.py`) takes its mass properties from layout 4, not
+from the mass budget's solved positions. The gear becomes three skids with sliding friction. The mission starts from
+a 300 km orbit. Then the linear analysis is redone on the airframe that is now unstable everywhere, and the landing,
+TAEM and entry are re-tuned and re-flown. Those results will be added here.
 
 ```
-python3 lv/wr_layout.py                                       # the IML, layout 1, the checks and the first figures of 27.6
+python3 lv/wr_layout.py                                       # the IML, layout 1, the checks and the first figures of 27.6 (layouts 2-4: layout_2(), layout_2b(), layout_3(), layout_4(payload_first=True))
 ```
 
 ### 27.7 What comes next
@@ -523,7 +625,7 @@ python3 lv/wr_layout.py                                       # the IML, layout 
 | Step | What | What it gives the simulation |
 |---|---|---|
 | 1 (done) | Outer mould line as a solid, checked against the aerodynamics | The volume correction, the fold and the redesign, the elevon span problem |
-| 2 (in progress, 27.6) | Inner mould line and internal arrangement: thermal protection thickness inward, frames and spars, tanks, avionics, battery, gear wells; interference checks | Whether 210 kg fits in 0.29 m³; the CG and inertias from real geometry, compared with the mass budget's (23.4) |
+| 2 (done, 27.6) | Inner mould line and internal arrangement: thermal protection thickness inward, frames and spars, tanks, avionics, battery, gear wells; interference checks | Whether 210 kg fits in 0.29 m³; the CG and inertias from real geometry, compared with the mass budget's (23.4) |
 | 3 | Structure and thermal protection sized on the entry's heat and loads: leading-edge parts at 40 mm radius, tiles and blankets, expansion gaps, hot or cold structure | The mass of the structure; where the IML loses depth |
 | 4 | Mechanisms: hinges, coves and gap seals, actuators sized on the logged hinge moments and rates, gear retraction and doors | Actuator bandwidth and rate limits, surface areas that changed |
 | 5 | Close the loop: CAD mass properties into `lv/wr_vehicle.py`, campaigns flown again | What the mechanical design costs the control system |

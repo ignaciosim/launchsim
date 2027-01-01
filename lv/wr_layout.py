@@ -234,8 +234,18 @@ def inside(u, P, pad=0.0):
 	return np.linalg.norm(d - np.stack([ax, 0 * ax, 0 * ax], 1), axis=1) <= r + pad
 
 
+def _half(u):
+	if u["shape"] == "box":
+		return 0.5 * np.asarray(u["size"], float)
+	if u["shape"] == "sphere":
+		return np.full(3, 0.5 * u["size"])
+	return np.array([0.5 * u["size"][1], 0.5 * u["size"][0], 0.5 * u["size"][0]])
+
+
 def clash(u, v, pad=0.0):
-	"""do units u and v overlap (by points on each one's surface inside the other)"""
+	"""do units u and v overlap (by points on each one's surface inside the other); bounding boxes first"""
+	if (np.abs(np.asarray(u["at"], float) - np.asarray(v["at"], float)) > _half(u) + _half(v) + pad).any():
+		return False
 	return inside(v, surface_points(u), pad).any() or inside(u, surface_points(v), pad).any()
 
 
@@ -324,11 +334,11 @@ SEARCH_2 = [
 	(dict(name="radio and recorder", group="avionics", shape="box", size=(0.18, 0.10, 0.05), colour=AV), (1.10, 0.0, -0.45, (1.0, 0.3, 0.0))),
 	(dict(name="air-data and radar-altimeter electronics", group="avionics", shape="box", size=(0.15, 0.10, 0.05), colour=AV), (1.00, 0.0, -0.45, (1.0, 0.3, 0.0))),
 	(dict(name="power distribution unit", group="power", shape="box", size=(0.20, 0.12, 0.05), colour=PW), (1.20, 0.0, -0.45, (1.0, 0.3, 0.0))),
-	(dict(name="star trackers", group="avionics", shape="box", size=(0.08, 0.08, 0.10), colour=AV, pair=True, roof=True), (1.60, 0.07, -0.25, (1.0, 0.2, 0.0))),
+	(dict(name="star trackers", group="avionics", shape="box", size=(0.08, 0.08, 0.10), colour=AV, pair=True, roof=True, rotate=False), (1.60, 0.07, -0.25, (1.0, 0.2, 0.0))),
 	(dict(name="hydrazine tanks (jets)", group="rcs", shape="capsule", size=(0.12, 0.28), colour=PR, pair=True), (2.00, 0.10, -0.45, (1.0, 0.1, 0.0))),
 	(dict(name="helium bottle", group="tanks", shape="sphere", size=0.16, colour=PR), (2.00, 0.0, -0.45, (1.0, 0.1, 0.0))),
 ]
-PAYLOAD = dict(name="payload canister", group="payload", shape="capsule", size=(0.14, 0.40), colour=PL)
+PAYLOAD = dict(name="payload", group="payload", shape="box", size=(0.40, 0.20, 0.15), colour=PL)
 
 
 def _settle(units, min_clear=0.010):
@@ -353,7 +363,7 @@ def _settle(units, min_clear=0.010):
 def layout_2(tanks=None):
 	fixed = _settle([dict(u) for u in FIXED_2])
 	units = [dict(u, placed=True) for u in fixed]
-	order = ["payload canister", "battery", "hydrazine tanks (jets)", "helium bottle", "flight computer A",
+	order = ["payload", "battery", "hydrazine tanks (jets)", "helium bottle", "flight computer A",
 	         "flight computer B", "radio and recorder", "air-data and radar-altimeter electronics",
 	         "power distribution unit", "IMU", "star trackers"]  # the heaviest and largest first
 	byname = dict((d["name"], (d, w)) for d, w in [(PAYLOAD, (X_CG, 0.0, -0.45, (1.0, 0.3, 0.0)))] + SEARCH_2)
@@ -382,6 +392,77 @@ def layout_2b():
 	return units
 
 
+# Layout 3: layout 2 (skids, the orbital propulsion on board) with the units reshaped to pack: the battery as two
+# half-packs, the jets' hydrazine as two spheres, and the payload as the largest canister that still fits, placed last
+PAYLOAD_SIZES = ((0.16, 0.44), (0.14, 0.44), (0.14, 0.36), (0.12, 0.36), (0.12, 0.28), (0.10, 0.28))
+
+
+def layout_3():
+	fixed = _settle([dict(u) for u in FIXED_2])
+	units = [dict(u, placed=True) for u in fixed]
+	req = [
+		(dict(name="battery half-pack", group="battery", shape="box", size=(0.18, 0.12, 0.08), colour=PW, pair=True), (1.60, 0.10, -0.45, (1.0, 0.2, 0.0))),
+		(dict(name="hydrazine tank (jets)", group="rcs", shape="sphere", size=0.17, colour=PR, pair=True), (2.40, 0.15, -0.45, (1.0, 0.1, 0.0))),
+	] + [(d, w) for d, w in SEARCH_2 if d["name"] not in ("battery", "hydrazine tanks (jets)")]
+	units += _place_after(units, [d for d, _ in req], {d["name"]: w for d, w in req})
+	for d, ln in PAYLOAD_SIZES:
+		pay = dict(name="payload canister (%.0f l)" % (1000 * unit_volume(dict(shape="capsule", size=(d, ln)))), group="payload",
+		           shape="capsule", size=(d, ln), colour=PL)
+		res = place_one(pay, (X_CG, 0.0, -0.45, (1.0, 0.3, 0.0)), units, dx_max=1.2)
+		if res[0].get("placed"):
+			return units + res
+	return units + [dict(pay, placed=False, at=(X_CG, 0.0, -0.45))]
+
+
+# Layout 4: the launcher inserts the vehicle directly into its orbit, so the vehicle carries only its deorbit
+# propellant (115 m/s as flown + 20 % = 138 m/s at Isp 320 s): about 6 kg of MMH/NTO in a small common-bulkhead tank
+DV_DEORBIT, ISP_OMS, MR_OMS, RHO_MMH, RHO_NTO, ULLAGE = 138.0, 320.0, 1.65, 0.875, 1.44, 0.10
+PAYLOAD_DENSITY = 2.0                     # kg per litre of canister, packed product and its container (ASSUMED)
+TANK4 = dict(name="deorbit propellant tank (MMH and NTO, common bulkhead)", group="tanks", shape="capsule",
+             size=(0.17, 0.42), colour=PR)
+HE4 = dict(name="helium bottle", group="tanks", shape="sphere", size=0.12, colour=PR)
+PAYLOAD4_SIZES = ((0.20, 0.50), (0.18, 0.50), (0.18, 0.42), (0.16, 0.42), (0.16, 0.34), (0.14, 0.34), (0.14, 0.26), (0.12, 0.26))
+
+
+def deorbit_propellant(m_final):
+	"""MMH/NTO for DV_DEORBIT with m_final after the burn: (kg, litres of MMH + NTO)"""
+	mp = m_final * (math.exp(DV_DEORBIT / (ISP_OMS * 9.80665)) - 1.0)
+	mmh, nto = mp / (1 + MR_OMS), mp * MR_OMS / (1 + MR_OMS)
+	return mp, mmh / RHO_MMH + nto / RHO_NTO
+
+
+def layout_4(payload_first=False):
+	fixed = _settle([dict(u) for u in FIXED_2 if u["group"] != "tanks"])
+	units = [dict(u, placed=True) for u in fixed]
+	if payload_first:                                        # the tank, then the largest canister, then the rest
+		units += _place_after(units, [TANK4], {TANK4["name"]: (X_CG, 0.0, -0.45, (1.0, 0.3, 0.0))})
+		for d, ln in PAYLOAD4_SIZES:
+			vol = unit_volume(dict(shape="capsule", size=(d, ln)))
+			pay = dict(name="payload canister (%.1f l)" % (1000 * vol), group="payload", shape="capsule", size=(d, ln), colour=PL)
+			res = place_one(pay, (X_CG, 0.0, -0.45, (1.0, 0.3, 0.0)), units, dx_max=1.2)
+			if res[0].get("placed"):
+				units += res
+				break
+	req = [
+		(TANK4, (X_CG, 0.0, -0.45, (1.0, 0.3, 0.0))),
+		(dict(name="battery half-pack", group="battery", shape="box", size=(0.18, 0.12, 0.08), colour=PW, pair=True), (1.60, 0.10, -0.45, (1.0, 0.2, 0.0))),
+		(dict(name="hydrazine tank (jets)", group="rcs", shape="sphere", size=0.17, colour=PR, pair=True), (2.10, 0.15, -0.45, (1.0, 0.1, 0.0))),
+		(HE4, (2.0, 0.0, -0.45, (1.0, 0.1, 0.0))),
+	] + [(d, w) for d, w in SEARCH_2 if d["name"] not in ("battery", "hydrazine tanks (jets)", "helium bottle")]
+	if payload_first:
+		req = req[1:]
+	units += _place_after(units, [d for d, _ in req], {d["name"]: w for d, w in req})
+	if payload_first:
+		return units
+	for d, ln in PAYLOAD4_SIZES:
+		vol = unit_volume(dict(shape="capsule", size=(d, ln)))
+		pay = dict(name="payload canister (%.1f l)" % (1000 * vol), group="payload", shape="capsule", size=(d, ln), colour=PL)
+		res = place_one(pay, (X_CG, 0.0, -0.45, (1.0, 0.3, 0.0)), units, dx_max=1.2)
+		if res[0].get("placed"):
+			return units + res
+	return units + [dict(pay, placed=False, at=(X_CG, 0.0, -0.45))]
+
+
 def _place_after(fixed, units, want):
 	"""place() with some units already there"""
 	out = place(units, want) if not fixed else None
@@ -401,9 +482,28 @@ def place_one(u, w, placed, min_clear=0.010, gap=0.010, dx_max=0.80):
 	wx, wy, wz, wgt = w
 	g = _grid()
 	best = None
+	if u["shape"] == "box" and u.get("rotate", True):           # a box may be turned: every distinct orientation
+		import itertools
+		variants = sorted(set(itertools.permutations(u["size"])), key=lambda v: v != tuple(u["size"]))
+	else:
+		variants = [u["size"]]
+	step = 0.02 if len(variants) > 1 else 0.01
+	for sz in variants:
+		uv = dict(u, size=tuple(sz) if u["shape"] != "sphere" else sz)
+		best = _search(uv, wx, wy, wz, wgt, placed, min_clear, gap, dx_max, step, g, best)
+	if best is None:
+		return [dict(u, placed=False, at=(wx, wy, wz))]
+	c = dict(best[1], placed=True)
+	if c.get("pair"):
+		return [dict(c, name=c["name"] + " (right)"), dict(c, name=c["name"] + " (left)", at=(c["at"][0], -c["at"][1], c["at"][2]))]
+	return [c]
+
+
+def _search(u, wx, wy, wz, wgt, placed, min_clear, gap, dx_max, step, g, best):
+	"""place_one's grid search for one orientation; returns the better of best and what it finds"""
 	P00 = surface_points(dict(u, at=(0.0, 0.0, 0.0)), 8)
-	ys = np.arange(0.0, 0.30, 0.01) if u.get("pair") else np.arange(-0.28, 0.281, 0.01)
-	for dx in np.arange(-dx_max, dx_max + 1e-9, 0.01):
+	ys = np.arange(0.0, 0.30, step) if u.get("pair") else np.arange(-0.28, 0.281, step)
+	for dx in np.arange(-dx_max, dx_max + 1e-9, step):
 		for y in ys:
 			cost0 = wgt[0] * abs(dx) + wgt[1] * abs(y - wy)
 			if best is not None and cost0 >= best[0]:
@@ -428,12 +528,7 @@ def place_one(u, w, placed, min_clear=0.010, gap=0.010, dx_max=0.80):
 						continue
 				best = (cost0, cand)
 				break
-	if best is None:
-		return [dict(u, placed=False, at=(wx, wy, wz))]
-	c = dict(best[1], placed=True)
-	if c.get("pair"):
-		return [dict(c, name=c["name"] + " (right)"), dict(c, name=c["name"] + " (left)", at=(c["at"][0], -c["at"][1], c["at"][2]))]
-	return [c]
+	return best
 
 
 # ------------------------------------------------------------------------------------------ mass properties
@@ -441,7 +536,7 @@ def place_one(u, w, placed, min_clear=0.010, gap=0.010, dx_max=0.80):
 GROUP_LINES = {
 	"avionics": ("avionics",), "battery": ("battery",), "power": ("power distribution",),
 	"tanks": ("orbital-engine tanks", "orbital-engine propellant"), "rcs": ("reaction control", "RCS propellant"),
-	"engine": ("orbital engine",), "flap actuators": ("elevon and body-flap",), "rudder actuators": ("rudder actuators",),
+	"engine": ("orbital engine (",), "flap actuators": ("elevon and body-flap",), "rudder actuators": ("rudder actuators",),
 	"nose gear": ("nose gear",), "main gear": ("main gear",), "payload": ("payload",),
 }
 BALLAST_X = 0.77                       # the centroid of 1 l of tungsten packed into the nose (the inside starts at 0.49)
@@ -456,10 +551,12 @@ def unit_volume(u):
 	return math.pi * d * d / 4 * (ln - d) + math.pi * d ** 3 / 6
 
 
-def layout_mass(units, x_target=None, exclude=()):
+def layout_mass(units, x_target=None, exclude=(), masses=None):
 	"""the CG with the budget's inside items moved to the units (each group's mass shared by volume), and the
 	tungsten at BALLAST_X that brings the CG back to x_target (the budget's CG when None)"""
 	mb = [row for row in V.mass_budget() if not any(row[0].startswith(e) for e in exclude)]
+	for k, m in (masses or {}).items():                      # changed masses: {start of the line's name: kg}
+		mb = [(n, m if n.startswith(k) else mm, P, w, g) for n, mm, P, w, g in mb]
 	cen = lambda P, w: (P * w[:, None]).sum(0) / w.sum()
 	tot = sum(m for _, m, _, _, _ in mb)
 	x0 = sum(m * cen(P, w) for _, m, P, w, _ in mb) / tot
